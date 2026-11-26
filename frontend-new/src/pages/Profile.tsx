@@ -13,12 +13,14 @@ import { Button } from "@/components/ui/button";
 import { useGenericData } from "@/lib/api";
 import {
   getStateName,
-  getPrisonName,
   getWorkDistributionName,
   getDirectorateName,
   getTrainingInstituteName,
   getStaffStatusName,
 } from "@/lib/helpers/genericDataHelpers";
+import {
+  POSTING_CATEGORY_LABELS,
+} from "@/lib/helpers/postingLocation";
 import {
   User,
   Mail,
@@ -262,24 +264,22 @@ const StaffProfile = ({ user }: { user: StaffUser }) => {
           <div className="space-y-4">
             <InfoItem
               icon={MapPin}
-              label="Assigned State"
-              value={getStateName(user.assigned_state, genericData?.states)}
-            />
-            <InfoItem icon={Building2} label="Station" value={user.station} />
-            <InfoItem
-              icon={Building2}
-              label="Prison"
-              value={getPrisonName(user.prison, genericData?.prisons)}
+              label="Posted To"
+              value={
+                user.posting_category
+                  ? POSTING_CATEGORY_LABELS[user.posting_category]
+                  : undefined
+              }
             />
             <InfoItem
               icon={Building2}
-              label="Present Command"
-              value={getStateName(user.present_command, genericData?.states)}
+              label="Current Posting"
+              value={user.station}
             />
             <InfoItem
               icon={Building2}
-              label="Initial Command"
-              value={getStateName(user.initial_command, genericData?.states)}
+              label="Posting State"
+              value={getStateName(user.posting_state_id, genericData?.states)}
             />
           </div>
         </ProfileCard>
@@ -299,7 +299,7 @@ const StaffProfile = ({ user }: { user: StaffUser }) => {
             />
             <InfoItem
               icon={Calendar}
-              label="Command Post Date"
+              label="Posting Date"
               value={formatDate(user.command_post_date)}
             />
           </div>

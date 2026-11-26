@@ -17,6 +17,20 @@ export const staffPostingKeys = {
     [...staffPostingKeys.lists(), filters] as const,
   details: () => [...staffPostingKeys.all, "detail"] as const,
   detail: (id: number) => [...staffPostingKeys.details(), id] as const,
+  byStaff: (serviceNo: string) =>
+    [...staffPostingKeys.all, "by-staff", serviceNo] as const,
+};
+
+/**
+ * Hook to fetch one staff member's posting history
+ */
+export const useStaffPostingHistory = (serviceNo: string, enabled = true) => {
+  return useQuery({
+    queryKey: staffPostingKeys.byStaff(serviceNo),
+    queryFn: () => staffPostingService.getByStaff(serviceNo),
+    enabled: enabled && !!serviceNo,
+    staleTime: 1000 * 60,
+  });
 };
 
 /**
@@ -56,7 +70,7 @@ export const useCreateStaffPosting = () => {
     mutationFn: (data: CreateStaffPostingDTO) =>
       staffPostingService.create(data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: staffPostingKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: staffPostingKeys.all });
     },
   });
 };
@@ -71,7 +85,7 @@ export const useUpdateStaffPosting = () => {
     mutationFn: ({ id, data }: { id: number; data: UpdateStaffPostingDTO }) =>
       staffPostingService.update(id, data),
     onSuccess: (_response, variables) => {
-      queryClient.invalidateQueries({ queryKey: staffPostingKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: staffPostingKeys.all });
       queryClient.invalidateQueries({
         queryKey: staffPostingKeys.detail(variables.id),
       });
@@ -89,7 +103,7 @@ export const useCompleteStaffPosting = () => {
     mutationFn: ({ id, data }: { id: number; data: CompleteStaffPostingDTO }) =>
       staffPostingService.complete(id, data),
     onSuccess: (_response, variables) => {
-      queryClient.invalidateQueries({ queryKey: staffPostingKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: staffPostingKeys.all });
       queryClient.invalidateQueries({
         queryKey: staffPostingKeys.detail(variables.id),
       });
@@ -106,7 +120,7 @@ export const useDeleteStaffPosting = () => {
   return useMutation({
     mutationFn: (id: number) => staffPostingService.delete(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: staffPostingKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: staffPostingKeys.all });
     },
   });
 };

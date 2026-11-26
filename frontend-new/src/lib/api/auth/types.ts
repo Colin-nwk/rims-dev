@@ -1,3 +1,6 @@
+import type {
+  PostingCategory,
+} from "@/lib/helpers/postingLocation";
 /**
  * Authentication Types
  * Based on backend API responses, enhanced with better TypeScript support
@@ -17,7 +20,8 @@ interface BaseUser {
 export interface StaffUser extends BaseUser {
   service_no: string;
   phone_number?: string | null;
-  assigned_state?: string | null;
+  posting_category?: PostingCategory | null;
+  posting_state_id?: number | null;
   prison?: string | null;
   surname?: string | null;
   first_name?: string | null;
@@ -33,8 +37,6 @@ export interface StaffUser extends BaseUser {
   date_of_first_appointment?: string | null;
   present_appointment_date?: string | null;
   command_post_date?: string | null;
-  initial_command?: string | null;
-  present_command?: string | null;
   state_of_origin?: string | null;
   lga?: string | null;
   department?: string | null;

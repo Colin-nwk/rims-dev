@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests;
 
+use App\Services\PostingResolver;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
 
 class UpdateStaffPostingRequest extends FormRequest
 {
@@ -22,8 +24,7 @@ class UpdateStaffPostingRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'type' => ['sometimes', 'required', 'string', 'max:255'],
-            'station_name' => ['sometimes', 'required', 'string', 'max:255'],
+            ...PostingResolver::rules('start_date'),
             'station_location' => ['nullable', 'string', 'max:255'],
             'start_date' => ['sometimes', 'required', 'date'],
             'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
@@ -41,11 +42,18 @@ class UpdateStaffPostingRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'type.required' => 'Posting type is required',
-            'station_name.required' => 'Station name is required',
+            'posting_category.required' => 'Select where the staff member is posted',
             'start_date.required' => 'Start date is required',
             'end_date.after_or_equal' => 'End date must be on or after the start date',
             'status.in' => 'Status must be one of: active, completed, terminated',
         ];
+    }
+
+    /**
+     * Ensure a custodial centre belongs to the chosen state.
+     */
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(fn (Validator $v) => PostingResolver::validateCustodialState($v, $this->all()));
     }
 }

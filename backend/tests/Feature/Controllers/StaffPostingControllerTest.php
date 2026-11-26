@@ -278,9 +278,7 @@ class StaffPostingControllerTest extends TestCase
 
         $data = [
             'service_no' => $staff->service_no,
-            'type' => 'farm_center',
-            'station_name' => 'Lagos Agricultural Center',
-            'station_location' => '123 Farm Road, Lagos',
+            'posting_category' => 'headquarters',
             'start_date' => '2024-01-15',
             'status' => 'active',
             'reason' => 'Routine posting',
@@ -305,7 +303,6 @@ class StaffPostingControllerTest extends TestCase
         // Verify posting was NOT created directly
         $this->assertDatabaseMissing('staff_postings', [
             'service_no' => $staff->service_no,
-            'station_name' => 'Lagos Agricultural Center',
         ]);
     }
 
@@ -315,8 +312,7 @@ class StaffPostingControllerTest extends TestCase
         \Illuminate\Support\Facades\Gate::define('staff-posting.create', fn () => true);
 
         $data = [
-            'type' => 'farm_center',
-            'station_name' => 'Test Station',
+            'posting_category' => 'headquarters',
             'start_date' => '2024-01-15',
             'status' => 'active',
         ];
@@ -328,7 +324,7 @@ class StaffPostingControllerTest extends TestCase
             ->assertJsonValidationErrors('service_no');
     }
 
-    public function test_validation_requires_type()
+    public function test_validation_requires_posting_category()
     {
         $user = User::factory()->create();
         \Illuminate\Support\Facades\Gate::define('staff-posting.create', fn () => true);
@@ -337,7 +333,6 @@ class StaffPostingControllerTest extends TestCase
 
         $data = [
             'service_no' => $staff->service_no,
-            'station_name' => 'Test Station',
             'start_date' => '2024-01-15',
             'status' => 'active',
         ];
@@ -346,10 +341,10 @@ class StaffPostingControllerTest extends TestCase
             ->postJson('/api/v1/staff-postings', $data);
 
         $response->assertStatus(422)
-            ->assertJsonValidationErrors('type');
+            ->assertJsonValidationErrors('posting_category');
     }
 
-    public function test_validation_requires_station_name()
+    public function test_validation_custodial_center_requires_state_and_prison()
     {
         $user = User::factory()->create();
         \Illuminate\Support\Facades\Gate::define('staff-posting.create', fn () => true);
@@ -358,7 +353,7 @@ class StaffPostingControllerTest extends TestCase
 
         $data = [
             'service_no' => $staff->service_no,
-            'type' => 'farm_center',
+            'posting_category' => 'custodial_center',
             'start_date' => '2024-01-15',
             'status' => 'active',
         ];
@@ -367,7 +362,7 @@ class StaffPostingControllerTest extends TestCase
             ->postJson('/api/v1/staff-postings', $data);
 
         $response->assertStatus(422)
-            ->assertJsonValidationErrors('station_name');
+            ->assertJsonValidationErrors(['posting_state_id', 'prison']);
     }
 
     public function test_validation_requires_start_date()
@@ -379,8 +374,7 @@ class StaffPostingControllerTest extends TestCase
 
         $data = [
             'service_no' => $staff->service_no,
-            'type' => 'farm_center',
-            'station_name' => 'Test Station',
+            'posting_category' => 'headquarters',
             'status' => 'active',
         ];
 
@@ -400,8 +394,7 @@ class StaffPostingControllerTest extends TestCase
 
         $data = [
             'service_no' => $staff->service_no,
-            'type' => 'farm_center',
-            'station_name' => 'Test Station',
+            'posting_category' => 'headquarters',
             'start_date' => '2024-01-15',
             'status' => 'invalid_status',
         ];
@@ -422,8 +415,7 @@ class StaffPostingControllerTest extends TestCase
 
         $data = [
             'service_no' => $staff->service_no,
-            'type' => 'farm_center',
-            'station_name' => 'Test Station',
+            'posting_category' => 'headquarters',
             'start_date' => '2024-06-15',
             'end_date' => '2024-01-15',
             'status' => 'active',
@@ -443,8 +435,7 @@ class StaffPostingControllerTest extends TestCase
 
         $data = [
             'service_no' => $staff->service_no,
-            'type' => 'farm_center',
-            'station_name' => 'Test Station',
+            'posting_category' => 'headquarters',
             'start_date' => '2024-01-15',
             'status' => 'active',
         ];

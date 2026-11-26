@@ -76,8 +76,8 @@ class StaffAuthController extends Controller
             return $this->errorResponse('Account is deactivated', 403);
         }
 
-        if ($staff->assigned_state != $request->state) {
-            return $this->errorResponse('You are not assigned to this state', 403);
+        if (! $staff->posting_state_id || $staff->posting_state_id != $request->state) {
+            return $this->errorResponse('You are not posted to this state', 403);
         }
 
         $staff->update(['last_login' => now()]);

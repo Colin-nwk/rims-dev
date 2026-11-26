@@ -30,7 +30,8 @@ class StatisticsServiceTest extends TestCase
         $this->assertArrayHasKey('gender', $result);
         $this->assertArrayHasKey('marital_status', $result);
         $this->assertArrayHasKey('state_of_origin', $result);
-        $this->assertArrayHasKey('assigned_state', $result);
+        $this->assertArrayHasKey('posting_state', $result);
+        $this->assertArrayNotHasKey('present_command', $result);
         $this->assertArrayHasKey('present_rank', $result);
         $this->assertArrayHasKey('level', $result);
         $this->assertArrayHasKey('department', $result);
@@ -276,13 +277,13 @@ class StatisticsServiceTest extends TestCase
         $this->assertEquals(1, $kanoStats['count']);
     }
 
-    public function test_assigned_state_stats_filters_by_department(): void
+    public function test_posting_state_stats_filters_by_department(): void
     {
-        Staff::factory()->create(['department' => 'Operations', 'assigned_state' => null]);
-        Staff::factory()->create(['department' => 'Operations', 'assigned_state' => null]);
-        Staff::factory()->create(['department' => 'Admin', 'assigned_state' => null]);
+        Staff::factory()->create(['department' => 'Operations', 'posting_state_id' => null]);
+        Staff::factory()->create(['department' => 'Operations', 'posting_state_id' => null]);
+        Staff::factory()->create(['department' => 'Admin', 'posting_state_id' => null]);
 
-        $result = $this->service->getAssignedStateStats(['department' => 'Operations']);
+        $result = $this->service->getPostingStateStats(['department' => 'Operations']);
 
         $unassignedStats = collect($result)->firstWhere('label', 'Unassigned');
 
@@ -437,8 +438,8 @@ class StatisticsServiceTest extends TestCase
 
     public function test_zone_distribution(): void
     {
-        $state = \App\Models\State::factory()->create(['zone' => 'A']);
-        Staff::factory()->count(3)->create(['assigned_state' => $state->id]);
+        $zone = \App\Models\Zone::factory()->create(['zone' => 'A']);
+        Staff::factory()->count(3)->create(['zone_id' => $zone->id]);
 
         $result = $this->service->getZoneStats();
 
@@ -458,26 +459,26 @@ class StatisticsServiceTest extends TestCase
         $this->assertEquals(3, $total);
     }
 
-    public function test_initial_command_distribution(): void
-    {
-        $state = \App\Models\State::factory()->create(['state' => 'Lagos']);
-        Staff::factory()->count(3)->create(['initial_command' => $state->id]);
-
-        $result = $this->service->getInitialCommandStats();
-
-        $commandStat = collect($result)->firstWhere('label', 'Lagos');
-        $this->assertEquals(3, $commandStat['count']);
-    }
-
-    public function test_present_command_distribution(): void
+    public function test_posting_state_distribution(): void
     {
         $state = \App\Models\State::factory()->create(['state' => 'Abuja']);
-        Staff::factory()->count(3)->create(['present_command' => $state->id]);
+        Staff::factory()->count(3)->create(['posting_category' => 'state', 'posting_state_id' => $state->id]);
 
-        $result = $this->service->getPresentCommandStats();
+        $result = $this->service->getPostingStateStats();
 
-        $commandStat = collect($result)->firstWhere('label', 'Abuja');
-        $this->assertEquals(3, $commandStat['count']);
+        $stateStat = collect($result)->firstWhere('label', 'Abuja');
+        $this->assertEquals(3, $stateStat['count']);
+    }
+
+    public function test_legacy_assigned_state_filter_maps_to_posting_state(): void
+    {
+        $state = \App\Models\State::factory()->create(['state' => 'Kogi']);
+        Staff::factory()->count(2)->create(['posting_state_id' => $state->id, 'sex' => 'Male']);
+        Staff::factory()->create(['posting_state_id' => null, 'sex' => 'Male']);
+
+        $result = $this->service->getGenderStats(['assigned_state' => $state->id]);
+
+        $this->assertEquals(2, collect($result)->sum('count'));
     }
 
     public function test_level_distribution(): void

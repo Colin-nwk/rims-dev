@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Staff;
+use App\Models\State;
 use App\Models\Zone;
 use Carbon\Carbon;
 use Exception;
@@ -32,8 +33,8 @@ class StaffImportService
         'STATE OF' => 'state_of_origin',
         'LGA' => 'lga',
         'ZONE' => 'zone',
-        'COMMAND' => 'present_command',
-        'STATION' => 'initial_command',
+        'COMMAND' => 'command',
+        'STATION' => 'station',
     ];
 
     /**
@@ -135,6 +136,17 @@ class StaffImportService
             $data['present_appointment_date'] = $this->parseDate($data['present_appointment_date']);
         }
 
+        if (isset($data['command'])) {
+            $stateId = State::query()->whereRaw('UPPER(state) = ?', [strtoupper(trim((string) $data['command']))])->value('id');
+            if ($stateId) {
+                $data['posting_state_id'] = $stateId;
+                $data['posting_category'] = (int) $stateId === (int) PostingResolver::headquartersStateId()
+                    ? PostingResolver::HEADQUARTERS
+                    : PostingResolver::STATE;
+            }
+            unset($data['command']);
+        }
+
         if (isset($data['zone'])) {
             $data['zone_id'] = $this->findZoneId($data['zone']);
             unset($data['zone']);
@@ -150,11 +162,11 @@ class StaffImportService
     protected function extractStaffData(array $data): array
     {
         $staffFields = [
-            'service_no', 'email', 'password', 'phone_number', 'assigned_state',
+            'service_no', 'email', 'password', 'phone_number', 'posting_category', 'posting_state_id',
             'prison', 'surname', 'first_name', 'other_names', 'sex', 'initial_rank',
             'present_rank', 'level', 'step', 'dob', 'date_of_first_appointment',
-            'present_appointment_date', 'command_post_date', 'initial_command',
-            'present_command', 'state_of_origin', 'lga', 'department', 'file_no',
+            'present_appointment_date', 'command_post_date', 'station',
+            'state_of_origin', 'lga', 'department', 'file_no',
             'duty', 'description', 'photo', 'status', 'zone_id',
         ];
 

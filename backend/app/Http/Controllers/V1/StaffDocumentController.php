@@ -96,8 +96,8 @@ class StaffDocumentController extends Controller
                 $path = $this->uploadFile($file, 'staff/documents', 'public', $filename);
 
                 $data['file_path'] = $path;
-                $data['file_size'] = $file->getSize();
-                $data['mime_type'] = $file->getMimeType();
+                $data['file_size'] = $path ? Storage::disk('public')->size($path) : $file->getSize();
+                $data['mime_type'] = $path ? Storage::disk('public')->mimeType($path) : $file->getMimeType();
                 // Remove file object from data array
                 unset($data['file']);
             }
@@ -157,8 +157,8 @@ class StaffDocumentController extends Controller
                     $path = $this->uploadFile($file, 'staff/documents', 'public', $filename);
 
                     $docData['file_path'] = $path;
-                    $docData['file_size'] = $file->getSize();
-                    $docData['mime_type'] = $file->getMimeType();
+                    $docData['file_size'] = $path ? Storage::disk('public')->size($path) : $file->getSize();
+                    $docData['mime_type'] = $path ? Storage::disk('public')->mimeType($path) : $file->getMimeType();
                     unset($docData['file']);
                 }
 
@@ -243,8 +243,8 @@ class StaffDocumentController extends Controller
                 $path = $this->uploadFile($file, 'staff/documents', 'public', $filename);
 
                 $data['file_path'] = $path;
-                $data['file_size'] = $file->getSize();
-                $data['mime_type'] = $file->getMimeType();
+                $data['file_size'] = $path ? Storage::disk('public')->size($path) : $file->getSize();
+                $data['mime_type'] = $path ? Storage::disk('public')->mimeType($path) : $file->getMimeType();
                 unset($data['file']);
             }
 

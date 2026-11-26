@@ -75,7 +75,7 @@ class ChangeRequest extends Model
             $q->whereHasMorph('model', [\App\Models\Staff::class], function ($sq) use ($stateIds, $zoneIds) {
                 $sq->where(function ($iq) use ($stateIds, $zoneIds) {
                     if (! empty($stateIds)) {
-                        $iq->orWhereIn('assigned_state', $stateIds);
+                        $iq->orWhereIn('posting_state_id', $stateIds);
                     }
                     if (! empty($zoneIds)) {
                         $iq->orWhereIn('zone_id', $zoneIds);
@@ -85,7 +85,7 @@ class ChangeRequest extends Model
 
             // Match via Data JSON (Creates)
             if (! empty($stateIds)) {
-                $q->orWhereIn('data->assigned_state', $stateIds);
+                $q->orWhereIn('data->posting_state_id', $stateIds);
             }
             if (! empty($zoneIds)) {
                 $q->orWhereIn('data->zone_id', $zoneIds);

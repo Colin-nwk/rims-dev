@@ -2,6 +2,7 @@
 
 namespace App\Traits;
 
+use App\Services\ImageOptimizer;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -31,14 +32,22 @@ trait FileUploadTrait
                 throw new \Exception('File content validation failed');
             }
 
-            if ($filename) {
-                // Sanitize filename to prevent path traversal
-                $filename = $this->sanitizeFilename($filename).'.'.$file->getClientOriginalExtension();
-            } else {
-                $filename = Str::random(40).'.'.$file->getClientOriginalExtension();
+            $baseName = $filename ? $this->sanitizeFilename($filename) : Str::random(40);
+
+            $profile = config($directory === 'photos' ? 'uploads.profiles.photo' : 'uploads.profiles.document');
+            $optimized = app(ImageOptimizer::class)->optimize($file, $profile['max_edge'], $profile['quality']);
+
+            if ($optimized) {
+                $path = "{$directory}/{$baseName}.{$optimized['extension']}";
+
+                if (! Storage::disk($disk)->put($path, $optimized['contents'])) {
+                    throw new \Exception('Failed to write optimized file to storage');
+                }
+
+                return $path;
             }
 
-            $path = $file->storeAs($directory, $filename, $disk);
+            $path = $file->storeAs($directory, $baseName.'.'.$file->getClientOriginalExtension(), $disk);
 
             // Return public URL or relative path depending on requirement.
             // For now, storing storage path. URL generation can happen in accessor.

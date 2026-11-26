@@ -29,7 +29,10 @@ import {
 } from "@/lib/api/auth/types";
 import { getFileUrl } from "@/lib/api/apiClient";
 import { useChangeRequests } from "@/lib/api/change-requests";
-import { getPrisonName, getStateName } from "@/lib/helpers/genericDataHelpers";
+import { getStateName } from "@/lib/helpers/genericDataHelpers";
+import {
+  POSTING_CATEGORY_LABELS,
+} from "@/lib/helpers/postingLocation";
 import {
   type CreateComplaintFormData,
   useCreateComplaint,
@@ -138,9 +141,10 @@ const StaffDashboard = () => {
   const initials = getUserInitials(staffUser);
   const photoUrl = staffUser.photo ? getFileUrl(staffUser.photo, staffUser.updated_at) : null;
   const retirementInfo = staffUser.retirement_time_remaining;
-  const presentCommandName = getStateName(staffUser.present_command);
-  const assignedStateName = getStateName(staffUser.assigned_state);
-  const prisonName = getPrisonName(staffUser.prison);
+  const postedToLabel = staffUser.posting_category
+    ? POSTING_CATEGORY_LABELS[staffUser.posting_category]
+    : null;
+  const postingStateName = getStateName(staffUser.posting_state_id);
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -436,10 +440,10 @@ const StaffDashboard = () => {
               </div>
               <div className="min-w-0">
                 <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                  Present Command
+                  Posted To
                 </p>
                 <p className="text-base sm:text-lg font-bold text-slate-800 mt-1 truncate">
-                  {presentCommandName || "Not assigned"}
+                  {postedToLabel || "Not assigned"}
                 </p>
               </div>
             </div>
@@ -453,14 +457,14 @@ const StaffDashboard = () => {
               </div>
               <div className="min-w-0">
                 <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                  Assigned Location
+                  Current Posting
                 </p>
                 <p className="text-base sm:text-lg font-bold text-slate-800 mt-1 truncate">
-                  {assignedStateName || "Not assigned"}
+                  {staffUser.station || "Not assigned"}
                 </p>
-                {prisonName && (
+                {postingStateName && (
                   <p className="text-sm text-slate-600 truncate">
-                    {prisonName}
+                    {postingStateName}
                   </p>
                 )}
               </div>

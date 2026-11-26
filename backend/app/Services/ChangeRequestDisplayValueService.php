@@ -24,6 +24,10 @@ class ChangeRequestDisplayValueService
      * @var array<string, array{0: class-string, 1: string}>
      */
     protected const SIMPLE_FK_MAP = [
+        'posting_state_id' => [State::class, 'state'],
+        'state_id' => [State::class, 'state'],
+        'prison_id' => [Prison::class, 'prison_name'],
+        // Legacy keys that may still appear on change requests submitted before the posting overhaul.
         'assigned_state' => [State::class, 'state'],
         'initial_command' => [State::class, 'state'],
         'present_command' => [State::class, 'state'],
@@ -35,6 +39,19 @@ class ChangeRequestDisplayValueService
         'training_institute_id' => [TrainingInstitute::class, 'name'],
         'directorate_id' => [Directorate::class, 'name'],
         'staff_status_id' => [Status::class, 'name'],
+    ];
+
+    /**
+     * Human labels for staff posting categories.
+     *
+     * @var array<string, string>
+     */
+    protected const POSTING_CATEGORY_LABELS = [
+        'headquarters' => 'National Headquarters',
+        'zone' => 'Zonal Command',
+        'state' => 'State Command',
+        'custodial_center' => 'Custodial Center',
+        'special_institute' => 'Special Institute',
     ];
 
     /**
@@ -202,6 +219,10 @@ class ChangeRequestDisplayValueService
             }
 
             return $this->resolveMorphPairLabel($dotKey, $value, $flat, 'created_by_id', 'created_by_type');
+        }
+
+        if ($suffix === 'posting_category') {
+            return self::POSTING_CATEGORY_LABELS[(string) $value] ?? null;
         }
 
         if (! isset(self::SIMPLE_FK_MAP[$suffix])) {

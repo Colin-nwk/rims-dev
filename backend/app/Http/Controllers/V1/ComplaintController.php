@@ -42,11 +42,11 @@ class ComplaintController extends Controller
             // But wait, the Role defines the scope, not the User table directly (though trait reads User).
             // Let's rely on the user's `roles` relationship to find the widest scope?
             // Actually, the `AuthorizesScopedAccess` trait provided `getPrisonId` etc. based on the Model's attributes, not the Role pivot.
-            // Checking `Staff` model: it has `prison`, `assigned_state`, `zone_id`.
+            // Checking `Staff` model: it has `prison`, `posting_state_id`, `zone_id`.
             // So the Staff's location IS their scope.
 
             $prisonId = $user->prison ?? null; // Adjust if column name differs
-            $stateId = $user->assigned_state ?? null;
+            $stateId = $user->posting_state_id ?? null;
             $zoneId = $user->zone_id ?? null;
 
             // If user is NOT scopeless (meaning they are restricted to their location)
@@ -60,7 +60,7 @@ class ComplaintController extends Controller
                     if ($prisonId) {
                         $q->where('prison', $prisonId);
                     } elseif ($stateId) {
-                        $q->where('assigned_state', $stateId);
+                        $q->where('posting_state_id', $stateId);
                     } elseif ($zoneId) {
                         $q->where('zone_id', $zoneId);
                     }
@@ -69,7 +69,7 @@ class ComplaintController extends Controller
 
             // Apply Requested Filters (e.g. Admin filtering by State/Zone)
             if ($request->has('state_id')) {
-                $query->whereHas('creator', fn ($q) => $q->where('assigned_state', $request->state_id));
+                $query->whereHas('creator', fn ($q) => $q->where('posting_state_id', $request->state_id));
             }
             if ($request->has('zone_id')) {
                 $query->whereHas('creator', fn ($q) => $q->where('zone_id', $request->zone_id));

@@ -39,9 +39,10 @@ class ChangeRequestWorkflowTest extends TestCase
             'surname' => 'Test',
             'first_name' => 'Staff',
             'password' => 'password',
-            'assigned_state' => $state->id,
+            'posting_category' => 'custodial_center',
+            'posting_state_id' => $state->id,
             'prison' => $prison->id,
-            'zone_id' => $zone->id,
+            'command_post_date' => '2020-05-01',
             'sex' => 'M',
             'initial_rank' => $rank->id,
             'present_rank' => $rank->id,
@@ -110,6 +111,18 @@ class ChangeRequestWorkflowTest extends TestCase
 
         $this->assertDatabaseHas('staff', ['service_no' => 'SVC_TEST_01']);
         $this->assertDatabaseHas('staff_details', ['service_no' => 'SVC_TEST_01', 'pfa_name' => 'Test PFA']);
+        $this->assertDatabaseHas('staff', [
+            'service_no' => 'SVC_TEST_01',
+            'posting_category' => 'custodial_center',
+            'posting_state_id' => $state->id,
+            'prison' => $prison->id,
+        ]);
+        $this->assertDatabaseHas('staff_postings', [
+            'service_no' => 'SVC_TEST_01',
+            'posting_category' => 'custodial_center',
+            'prison_id' => $prison->id,
+            'status' => 'active',
+        ]);
         // Education check needs referencing the staff, simpler to check count
         $staff = Staff::where('service_no', 'SVC_TEST_01')->first();
         $this->assertEquals(1, $staff->education()->count());

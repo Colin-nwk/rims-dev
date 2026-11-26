@@ -20,8 +20,18 @@ class StaffService extends BaseService
                 $data['password'] = Hash::make($data['password']);
             }
 
+            $postingData = [];
+            if (! empty($data['posting_category'])) {
+                $postingData = array_intersect_key($data, array_flip([...PostingResolver::FIELDS, 'command_post_date']));
+                $data = array_diff_key($data, array_flip(PostingResolver::FIELDS));
+            }
+
             // Create Staff
             $staff = Staff::create($data);
+
+            if (! empty($postingData['posting_category'])) {
+                app(StaffPostingService::class)->applyStaffPostingChange($staff, $postingData, 'Initial posting');
+            }
 
             // Create Details
             if (isset($data['details'])) {
@@ -66,7 +76,16 @@ class StaffService extends BaseService
             if (isset($data['password'])) {
                 $data['password'] = Hash::make($data['password']);
             }
+            $postingData = [];
+            if (! empty($data['posting_category'] ?? $staff->posting_category)) {
+                $postingData = array_intersect_key($data, array_flip([...PostingResolver::FIELDS, 'command_post_date']));
+                $data = array_diff_key($data, $postingData);
+            }
             $staff->update($data);
+
+            if ($postingData) {
+                app(StaffPostingService::class)->applyStaffPostingChange($staff, $postingData);
+            }
 
             // Update Details
             if (isset($data['details'])) {
@@ -121,9 +140,9 @@ class StaffService extends BaseService
             'details',
             'education',
             'roles',
-            'assignedState',
-            'initialCommand',
-            'presentCommand',
+            'postingState',
+            'zone',
+            'prisonRelation',
             'documents',
             'workDistribution',
             'trainingInstitute',
@@ -147,9 +166,9 @@ class StaffService extends BaseService
             'details',
             'education',
             'roles',
-            'assignedState',
-            'initialCommand',
-            'presentCommand',
+            'postingState',
+            'zone',
+            'prisonRelation',
             'documents',
             'presentRank',
             'initialRank',

@@ -152,7 +152,7 @@ class StaffEducationController extends Controller
                 $serviceNo = $data['service_no'];
                 $type = $data['type'] ?? 'certificate';
                 $timestamp = now()->timestamp;
-                $filename = "{$serviceNo}_education_{$type}_{$timestamp}.{$file->getClientOriginalExtension()}";
+                $filename = "{$serviceNo}_education_{$type}_{$timestamp}";
                 $path = $this->uploadFile($file, 'staff/education', 'public', $filename);
                 $data['url'] = $path;
             }
@@ -211,7 +211,7 @@ class StaffEducationController extends Controller
                 $serviceNo = $data['service_no'] ?? $staffEducation->service_no;
                 $type = $data['type'] ?? $staffEducation->type;
                 $timestamp = now()->timestamp;
-                $filename = "{$serviceNo}_education_{$type}_{$timestamp}.{$file->getClientOriginalExtension()}";
+                $filename = "{$serviceNo}_education_{$type}_{$timestamp}";
                 $path = $this->uploadFile($file, 'staff/education', 'public', $filename);
                 $data['url'] = $path;
             }

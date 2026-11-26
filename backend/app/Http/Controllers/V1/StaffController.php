@@ -99,9 +99,9 @@ class StaffController extends Controller
             'details',
             'education',
             'roles',
-            'assignedState',
-            'initialCommand',
-            'presentCommand',
+            'postingState',
+            'zone',
+            'prisonRelation',
             'documents',
             'presentRank',
             'initialRank',
@@ -218,14 +218,12 @@ class StaffController extends Controller
     public function idCard(string $serviceNo)
     {
         $staff = Staff::with([
-            'assignedState',
+            'postingState',
             'presentRank',
             'initialRank',
             // 'details',
             // 'education',
             // 'roles',
-            // 'initialCommand',
-            // 'presentCommand',
             // 'documents'
         ])->where('service_no', $serviceNo)->first();
 
@@ -247,7 +245,7 @@ class StaffController extends Controller
             'photo' => $staff->photo,
             'status' => $staff->status,
             'sex' => $staff->sex,
-            'assigned_state_name' => $staff->assignedState?->state,
+            'posting_state_name' => $staff->postingState?->state,
             'station' => $staff->station,
             'updated_at' => $staff->updated_at,
         ]);
@@ -263,12 +261,12 @@ class StaffController extends Controller
         $path = str_replace(['..', '//'], '', $path);
 
         // Only allow serving from photos directory
-        if (!str_starts_with($path, 'photos/')) {
-            $path = 'photos/' . $path;
+        if (! str_starts_with($path, 'photos/')) {
+            $path = 'photos/'.$path;
         }
 
         // Check if file exists in public storage
-        if (!Storage::disk('public')->exists($path)) {
+        if (! Storage::disk('public')->exists($path)) {
             abort(404, 'Photo not found');
         }
 
@@ -356,7 +354,10 @@ class StaffController extends Controller
             'directorate_id',
             'staff_status_id',
             'duty',
-            'assigned_state',
+            'posting_category',
+            'station',
+            'posting_state_id',
+            'zone_id',
             'prison',
             'date_of_first_appointment',
             'present_appointment_date',

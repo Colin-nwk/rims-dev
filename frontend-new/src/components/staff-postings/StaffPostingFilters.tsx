@@ -3,7 +3,8 @@ import { Filter, RotateCcw, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   STAFF_POSTING_STATUS_OPTIONS,
-  STAFF_POSTING_TYPE_OPTIONS,
+  STAFF_POSTING_CATEGORY_OPTIONS,
+  STAFF_POSTING_TYPE_LABELS,
   type StaffPostingFilters,
 } from "@/lib/api/staff-postings";
 
@@ -113,17 +114,17 @@ export function StaffPostingFilters({
 
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Posting Type
+                Posted To
               </label>
               <select
-                value={filters.type || ""}
+                value={filters.posting_category || ""}
                 onChange={(event) =>
-                  handleFilterChange("type", event.target.value)
+                  handleFilterChange("posting_category", event.target.value)
                 }
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors text-sm"
               >
-                <option value="">All Types</option>
-                {STAFF_POSTING_TYPE_OPTIONS.map((option) => (
+                <option value="">All Locations</option>
+                {STAFF_POSTING_CATEGORY_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
@@ -168,9 +169,11 @@ export function StaffPostingFilters({
                     Station: {filters.station_name}
                   </span>
                 ) : null}
-                {filters.type ? (
+                {filters.posting_category ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-violet-100 text-violet-800">
-                    Type: {filters.type}
+                    Posted To:{" "}
+                    {STAFF_POSTING_TYPE_LABELS[filters.posting_category] ||
+                      filters.posting_category}
                   </span>
                 ) : null}
                 {filters.status ? (

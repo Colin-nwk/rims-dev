@@ -6,21 +6,30 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   STAFF_POSTING_STATUS_OPTIONS,
-  STAFF_POSTING_TYPE_OPTIONS,
   type CreateStaffPostingDTO,
   type StaffPosting,
   type StaffPostingStatus,
   type UpdateStaffPostingDTO,
 } from "@/lib/api/staff-postings";
 import { type Staff, useStaffList } from "@/lib/api/staff";
-import { getFileUrl } from "@/lib/api";
+import { getFileUrl, useGenericData } from "@/lib/api";
+import {
+  PostingLocationFields,
+} from "@/components/staff/PostingLocationFields";
+import {
+  POSTING_LOCATION_FIELDS,
+  validatePostingLocation,
+  type PostingCategory,
+} from "@/lib/helpers/postingLocation";
 import { getChangedFields } from "@/lib/utils";
 
 interface StaffPostingFormValues extends Record<string, unknown> {
   service_no: string;
-  type: string;
-  station_name: string;
-  station_location: string;
+  posting_category: PostingCategory | "";
+  zone_id: number | "";
+  posting_state_id: number | "";
+  prison: number | "";
+  training_institute_id: number | "";
   start_date: string;
   end_date: string;
   status: StaffPostingStatus;
@@ -50,9 +59,11 @@ function buildInitialValues(
 ): StaffPostingFormValues {
   return {
     service_no: posting?.service_no || staff?.service_no || "",
-    type: posting?.type || "",
-    station_name: posting?.station_name || "",
-    station_location: posting?.station_location || "",
+    posting_category: posting?.posting_category || "",
+    zone_id: posting?.zone_id ?? "",
+    posting_state_id: posting?.state_id ?? "",
+    prison: posting?.prison_id ?? "",
+    training_institute_id: posting?.training_institute_id ?? "",
     start_date: formatDateForInput(posting?.start_date),
     end_date: formatDateForInput(posting?.end_date),
     status: posting?.status || "active",
@@ -67,27 +78,23 @@ function normalizeValues(
   return {
     ...values,
     service_no: values.service_no.trim(),
-    type: values.type.trim(),
-    station_name: values.station_name.trim(),
-    station_location: values.station_location.trim(),
     reason: values.reason.trim(),
     remarks: values.remarks.trim(),
   };
 }
 
-function getValidationErrors(values: StaffPostingFormValues) {
-  const errors: Partial<Record<keyof StaffPostingFormValues, string>> = {};
+function getValidationErrors(
+  values: StaffPostingFormValues,
+  requireCategory: boolean,
+) {
+  const errors: Partial<Record<string, string>> = {
+    ...validatePostingLocation(values, "start_date", { requireCategory }),
+  };
   if (!values.service_no.trim()) {
     errors.service_no = "Service number is required";
   }
-  if (!values.type.trim()) {
-    errors.type = "Posting type is required";
-  }
-  if (!values.station_name.trim()) {
-    errors.station_name = "Station name is required";
-  }
   if (!values.start_date) {
-    errors.start_date = "Start date is required";
+    errors.start_date = "Posting date is required";
   }
   if (!values.status) {
     errors.status = "Status is required";
@@ -118,9 +125,9 @@ export function StaffPostingFormModal({
   const [formValues, setFormValues] = useState<StaffPostingFormValues>(() =>
     buildInitialValues(posting, null),
   );
-  const [errors, setErrors] = useState<
-    Partial<Record<keyof StaffPostingFormValues, string>>
-  >({});
+  const [errors, setErrors] = useState<Partial<Record<string, string>>>({});
+  const { data: genericData, isLoading: isLoadingGeneric } = useGenericData();
+  const requireCategory = !isEditing || Boolean(posting?.posting_category);
   const [resetKey, setResetKey] = useState<string | null>(null);
 
   const currentResetKey = useMemo(() => {
@@ -163,14 +170,23 @@ export function StaffPostingFormModal({
     setStage("search");
   }
 
+  function locationPayload(values: StaffPostingFormValues) {
+    const numberOrUndefined = (v: number | "") => (v === "" ? undefined : v);
+    return {
+      posting_category: values.posting_category || undefined,
+      zone_id: numberOrUndefined(values.zone_id),
+      posting_state_id: numberOrUndefined(values.posting_state_id),
+      prison: numberOrUndefined(values.prison),
+      training_institute_id: numberOrUndefined(values.training_institute_id),
+    };
+  }
+
   function buildCreatePayload(
     values: StaffPostingFormValues,
   ): CreateStaffPostingDTO {
     return {
       service_no: values.service_no.trim(),
-      type: values.type.trim(),
-      station_name: values.station_name.trim(),
-      station_location: values.station_location.trim() || undefined,
+      ...locationPayload(values),
       start_date: values.start_date,
       end_date: values.end_date || undefined,
       status: values.status,
@@ -181,7 +197,7 @@ export function StaffPostingFormModal({
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const validationErrors = getValidationErrors(formValues);
+    const validationErrors = getValidationErrors(formValues, requireCategory);
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
       return;
@@ -210,6 +226,16 @@ export function StaffPostingFormModal({
     if (Object.keys(changedFields).length === 0) {
       toast.info("No changes to submit");
       return;
+    }
+    // Location is submitted as a whole block so the backend can resolve it.
+    const locationKeys = [...POSTING_LOCATION_FIELDS, "start_date"];
+    if (
+      normalizedValues.posting_category &&
+      locationKeys.some((key) => key in changedFields)
+    ) {
+      Object.assign(changedFields, locationPayload(normalizedValues), {
+        start_date: normalizedValues.start_date,
+      });
     }
     onSubmit(changedFields as UpdateStaffPostingDTO, posting?.id);
   }
@@ -383,69 +409,33 @@ export function StaffPostingFormModal({
             required
           />
 
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1.5">
-              Posting Type
-              <span className="ml-1 text-red-500">*</span>
-            </label>
-            <select
-              value={formValues.type}
-              onChange={(event) =>
-                handleFieldChange("type", event.target.value)
+          <div className="space-y-2">
+            <p className="text-sm font-medium text-slate-700">
+              Posted To
+              {requireCategory && <span className="ml-1 text-red-500">*</span>}
+            </p>
+            <PostingLocationFields
+              values={formValues}
+              setFieldValue={(field, value) =>
+                setFormValues((prev) => ({ ...prev, [field]: value }))
               }
-              className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors text-sm ${
-                errors.type ? "border-red-500" : "border-slate-300"
-              }`}
-              required
-            >
-              {STAFF_POSTING_TYPE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              errors={errors}
+              genericData={genericData}
+              disabled={isLoadingGeneric}
+              dateField="start_date"
+              columns={2}
+            />
           </div>
 
           <Input
-            label="Station Name"
-            value={formValues.station_name}
+            label="End Date"
+            type="date"
+            value={formValues.end_date}
             onChange={(event) =>
-              handleFieldChange("station_name", event.target.value)
+              handleFieldChange("end_date", event.target.value)
             }
-            error={errors.station_name}
-            required
+            error={errors.end_date}
           />
-
-          <Input
-            label="Station Location"
-            value={formValues.station_location}
-            onChange={(event) =>
-              handleFieldChange("station_location", event.target.value)
-            }
-            placeholder="Optional"
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Input
-              label="Start Date"
-              type="date"
-              value={formValues.start_date}
-              onChange={(event) =>
-                handleFieldChange("start_date", event.target.value)
-              }
-              error={errors.start_date}
-              required
-            />
-            <Input
-              label="End Date"
-              type="date"
-              value={formValues.end_date}
-              onChange={(event) =>
-                handleFieldChange("end_date", event.target.value)
-              }
-              error={errors.end_date}
-            />
-          </div>
 
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1.5">

@@ -35,8 +35,6 @@ import {
   usePromotionEligibilityStats,
   useDocumentVerificationStats,
   useDocumentExpiryStats,
-  usePresentCommandStats,
-  useInitialCommandStats,
   useInitialRankStats,
   useZoneStats,
   CHART_COLORS,
@@ -114,12 +112,6 @@ const Statistics: React.FC = () => {
     visibleSections.has("locations"),
   );
 
-  const { data: presentCommandData, isLoading: isLoadingPresentCommand } =
-    usePresentCommandStats(filters, visibleSections.has("commands"));
-
-  const { data: initialCommandData, isLoading: isLoadingInitialCommand } =
-    useInitialCommandStats(filters, visibleSections.has("commands"));
-
   const { data: initialRankData, isLoading: isLoadingInitialRank } =
     useInitialRankStats(filters, visibleSections.has("ranks"));
 
@@ -160,20 +152,20 @@ const Statistics: React.FC = () => {
       const newFilters = { ...prev, zone_id: value || undefined };
       if (prev.zone_id !== value) {
         newFilters.state_of_origin = undefined;
-        newFilters.assigned_state = undefined;
+        newFilters.posting_state_id = undefined;
         newFilters.prison = undefined;
       }
       return newFilters;
     });
   };
 
-  const handleAssignedStateChange = (value: string) => {
+  const handlePostingStateChange = (value: string) => {
     setFilters((prev) => {
       const next: StatisticsFilters = {
         ...prev,
-        assigned_state: value ? Number(value) : undefined,
+        posting_state_id: value ? Number(value) : undefined,
       };
-      if (prev.assigned_state !== next.assigned_state) {
+      if (prev.posting_state_id !== next.posting_state_id) {
         next.prison = undefined;
       }
       return next;
@@ -192,7 +184,7 @@ const Statistics: React.FC = () => {
     return states.filter((state) => state.zone_id === Number(filters.zone_id));
   }, [genericData, filters.zone_id]);
 
-  // Filter locations (prisons) by zone and assigned state — aligned with staff directory filters
+  // Filter locations (prisons) by zone and posting state — aligned with staff directory filters
   const filteredPrisons = useMemo(() => {
     const prisons = genericData?.prisons;
     const states = genericData?.states;
@@ -207,14 +199,14 @@ const Statistics: React.FC = () => {
         stateIdsInZone.includes(prison.state_id),
       );
     }
-    if (filters.assigned_state != null) {
-      const selectedStateId = Number(filters.assigned_state);
+    if (filters.posting_state_id != null) {
+      const selectedStateId = Number(filters.posting_state_id);
       filtered = filtered.filter(
         (prison) => prison.state_id === selectedStateId,
       );
     }
     return filtered;
-  }, [genericData, filters.zone_id, filters.assigned_state]);
+  }, [genericData, filters.zone_id, filters.posting_state_id]);
 
   const activeFilterCount = useMemo(() => {
     return Object.values(filters).filter((v) => v !== undefined && v !== "")
@@ -368,10 +360,10 @@ const Statistics: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Assigned State */}
+                {/* Posting State */}
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Assigned State
+                    Posting State
                     {filters.zone_id && (
                       <span className="ml-1 font-normal text-slate-500">
                         (filtered by zone)
@@ -381,12 +373,12 @@ const Statistics: React.FC = () => {
                   <div className="relative">
                     <select
                       value={
-                        filters.assigned_state != null
-                          ? String(filters.assigned_state)
+                        filters.posting_state_id != null
+                          ? String(filters.posting_state_id)
                           : ""
                       }
                       onChange={(e) =>
-                        handleAssignedStateChange(e.target.value)
+                        handlePostingStateChange(e.target.value)
                       }
                       className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
                     >
@@ -524,7 +516,7 @@ const Statistics: React.FC = () => {
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-slate-600">
                     Assigned Location
-                    {(filters.zone_id || filters.assigned_state) && (
+                    {(filters.zone_id || filters.posting_state_id) && (
                       <span className="ml-1 font-normal text-slate-500">
                         (filtered)
                       </span>
@@ -536,11 +528,11 @@ const Statistics: React.FC = () => {
                       onChange={(e) =>
                         handleNumericFilterChange("prison", e.target.value)
                       }
-                      disabled={!filters.assigned_state}
+                      disabled={!filters.posting_state_id}
                       className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <option value="">
-                        {filters.assigned_state
+                        {filters.posting_state_id
                           ? "All locations in state"
                           : "Select assigned state first"}
                       </option>
@@ -981,9 +973,9 @@ const Statistics: React.FC = () => {
                   height={350}
                 />
                 <BarChartCard
-                  title="Assigned State"
-                  subtitle="Where staff are deployed"
-                  data={allStats?.assigned_state || []}
+                  title="Posting State"
+                  subtitle="State staff are currently posted to"
+                  data={allStats?.posting_state || []}
                   colors={CHART_COLORS.states}
                   isLoading={isLoadingStats}
                   maxItems={10}
@@ -1023,32 +1015,6 @@ const Statistics: React.FC = () => {
               height={400}
             />
 
-            <LazyStatSection
-              title="Command Distribution"
-              onVisible={() => markSectionVisible("commands")}
-              isLoading={isLoadingPresentCommand || isLoadingInitialCommand}
-            >
-              <div className="grid gap-6 lg:grid-cols-2">
-                <BarChartCard
-                  title="Present Command"
-                  subtitle="Current command/unit assignments"
-                  data={presentCommandData || []}
-                  colors={CHART_COLORS.states}
-                  isLoading={isLoadingPresentCommand}
-                  maxItems={10}
-                  height={350}
-                />
-                <BarChartCard
-                  title="Initial Command"
-                  subtitle="Original command/unit assignments"
-                  data={initialCommandData || []}
-                  colors={CHART_COLORS.states}
-                  isLoading={isLoadingInitialCommand}
-                  maxItems={10}
-                  height={350}
-                />
-              </div>
-            </LazyStatSection>
           </TabsContent>
 
           {/* Ranks Tab */}

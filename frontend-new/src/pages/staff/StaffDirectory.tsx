@@ -52,7 +52,7 @@ const StaffDirectory = () => {
       present_rank: filters.present_rank,
       initial_rank: filters.initial_rank,
       level: filters.level,
-      assigned_state: filters.assigned_state,
+      posting_state_id: filters.posting_state_id,
       prison: filters.prison,
       zone_id: filters.zone_id,
       age_range: filters.age_range,
@@ -181,8 +181,7 @@ const StaffDirectory = () => {
       { key: "step", columnName: "Step" },
       { key: "department", columnName: "Department" },
       { key: "duty", columnName: "Duty" },
-      { key: "assigned_state", columnName: "Assigned State" },
-      { key: "prison", columnName: "Prison" },
+      { key: "station", columnName: "Current Posting" },
       {
         key: "date_of_first_appointment",
         columnName: "Date of First Appointment",
@@ -191,7 +190,7 @@ const StaffDirectory = () => {
         key: "present_appointment_date",
         columnName: "Present Appointment Date",
       },
-      { key: "command_post_date", columnName: "Command Post Date" },
+      { key: "command_post_date", columnName: "Posting Date" },
       { key: "file_no", columnName: "File Number" },
       { key: "ippis", columnName: "IPPIS" },
       { key: "status", columnName: "Status" },
@@ -240,8 +239,7 @@ const StaffDirectory = () => {
       "step",
       "department",
       "duty",
-      "assigned_state",
-      "prison",
+      "station",
       "date_of_first_appointment",
       "present_appointment_date",
       "command_post_date",
@@ -278,9 +276,9 @@ const StaffDirectory = () => {
       present_rank: filters.present_rank,
       initial_rank: filters.initial_rank,
       level: filters.level?.toString(),
-      assigned_state:
-        filters.assigned_state != null
-          ? String(filters.assigned_state)
+      posting_state_id:
+        filters.posting_state_id != null
+          ? String(filters.posting_state_id)
           : undefined,
       prison: filters.prison != null ? String(filters.prison) : undefined,
       zone_id: filters.zone_id?.toString(),

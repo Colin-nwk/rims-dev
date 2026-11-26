@@ -31,16 +31,20 @@ import { useAuth } from "@/hooks/useAuthContext";
 import { isStaffUser } from "@/lib/api/auth/types";
 import {
   getDirectorateName,
-  getPrisonName,
   getRankName,
   getStaffStatusName,
-  getStateId,
-  getStateName,
-  getTrainingInstituteName,
   getWorkDistributionName,
 } from "@/lib/helpers/genericDataHelpers";
 import { ChangePasswordModal } from "@/components/staff/ChangePasswordModal";
 import { TabNav } from "@/components/staff/StaffFormTabs";
+import {
+  PostingLocationFields,
+} from "@/components/staff/PostingLocationFields";
+import {
+  POSTING_LOCATION_FIELDS,
+  describePostingLocation,
+  validatePostingLocation,
+} from "@/lib/helpers/postingLocation";
 
 // Combined form values type for Edit (All tables)
 type EditStaffFormValues = Omit<CreateStaffDTO, "photo"> & {
@@ -378,8 +382,8 @@ const PhotoUpload: React.FC<{
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      if (file.size > 2048 * 1024) {
-        toast.error("File size must be less than 2MB");
+      if (file.size > 5 * 1024 * 1024) {
+        toast.error("File size must be less than 5MB");
         return;
       }
       onChange(file);
@@ -432,7 +436,7 @@ const PhotoUpload: React.FC<{
         />
         <div className="text-xs text-slate-500">
           <p>JPG, PNG or GIF</p>
-          <p>Max 2MB</p>
+          <p>Max 5MB</p>
         </div>
       </div>
       {error && (
@@ -620,69 +624,6 @@ const BasicInfoTab: React.FC<{
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
             <Select
-              label="Work Distribution"
-              name="work_distribution_id"
-              value={values.work_distribution_id ?? ""}
-              onChange={(e) => {
-                const val = e.target.value;
-                setFieldValue(
-                  "work_distribution_id",
-                  val === "" ? undefined : Number(val),
-                );
-              }}
-              onBlur={handleBlur}
-              disabled={basicInfoLocked || isLoadingGeneric}
-            >
-              <option value="">Not specified</option>
-              {genericData?.work_distributions?.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </Select>
-            <Select
-              label="Training Institute"
-              name="training_institute_id"
-              value={values.training_institute_id ?? ""}
-              onChange={(e) => {
-                const val = e.target.value;
-                setFieldValue(
-                  "training_institute_id",
-                  val === "" ? undefined : Number(val),
-                );
-              }}
-              onBlur={handleBlur}
-              disabled={isLoadingGeneric}
-            >
-              <option value="">Not specified</option>
-              {genericData?.training_institutes?.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </Select>
-            <Select
-              label="Directorate"
-              name="directorate_id"
-              value={values.directorate_id ?? ""}
-              onChange={(e) => {
-                const val = e.target.value;
-                setFieldValue(
-                  "directorate_id",
-                  val === "" ? undefined : Number(val),
-                );
-              }}
-              onBlur={handleBlur}
-              disabled={isLoadingGeneric}
-            >
-              <option value="">Not specified</option>
-              {genericData?.directorates?.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </Select>
-            <Select
               label="Staff Status"
               name="staff_status_id"
               value={values.staff_status_id ?? ""}
@@ -771,15 +712,20 @@ const PostingOriginTab: React.FC<{
   isLoadingGeneric: boolean;
   /** Staff users may only edit Current Posting; Origin stays read-only */
   restrictOriginFieldsForStaffUser: boolean;
+  /** Staff users may not change Work Distribution (Directorate stays editable) */
+  restrictBasicInfoForStaffUser: boolean;
 }> = ({
   formik,
   genericData,
   isLoadingGeneric,
   restrictOriginFieldsForStaffUser,
+  restrictBasicInfoForStaffUser,
 }) => {
-  const { values, errors, touched, handleChange, handleBlur } = formik;
+  const { values, errors, touched, handleChange, handleBlur, setFieldValue } =
+    formik;
 
   const originLocked = restrictOriginFieldsForStaffUser;
+  const basicInfoLocked = restrictBasicInfoForStaffUser;
 
   const filteredLGAs = React.useMemo(() => {
     const lgas = genericData?.lgas;
@@ -792,16 +738,6 @@ const PostingOriginTab: React.FC<{
     if (!selectedState) return lgas;
     return lgas.filter((lga) => lga.state_id === selectedState.id);
   }, [genericData, values.state_of_origin]);
-
-  // Filter prisons based on selected assigned_state (now an ID)
-  const filteredPrisons = React.useMemo(() => {
-    const prisons = genericData?.prisons;
-    if (!prisons) return [];
-    if (!values.assigned_state) return prisons;
-    // assigned_state is now an ID, so compare directly
-    const stateId = Number(values.assigned_state);
-    return prisons.filter((prison) => prison.state_id === stateId);
-  }, [genericData, values.assigned_state]);
 
   return (
     <div className="space-y-4">
@@ -850,87 +786,58 @@ const PostingOriginTab: React.FC<{
       <h4 className="pt-2 pb-2 font-medium border-b text-slate-900 border-slate-200">
         Current Posting
       </h4>
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Select
-          label="Assigned State"
-          name="assigned_state"
-          value={values.assigned_state || ""}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          error={touched.assigned_state ? errors.assigned_state : undefined}
-          disabled={isLoadingGeneric}
-        >
-          <option value="">Select Assigned State</option>
-          {genericData?.states?.map((state) => (
-            <option key={state.id} value={state.id}>
-              {state.state}
-            </option>
-          ))}
-        </Select>
-        <Select
-          label="Custodial Center"
-          name="prison"
-          value={values.prison || ""}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          error={touched.prison ? errors.prison : undefined}
-          disabled={isLoadingGeneric || !values.assigned_state}
-        >
-          <option value="">
-            {values.assigned_state
-              ? "Select Custodial Center"
-              : "Select State First"}
-          </option>
-          {filteredPrisons.map((prison) => (
-            <option key={prison.id} value={prison.id}>
-              {prison.prison_name}
-            </option>
-          ))}
-        </Select>
-      </div>
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Select
-          label="Initial Command"
-          name="initial_command"
-          value={values.initial_command || ""}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          error={touched.initial_command ? errors.initial_command : undefined}
-          disabled={isLoadingGeneric}
-        >
-          <option value="">Select Initial Command</option>
-          {genericData?.states?.map((state) => (
-            <option key={state.id} value={state.id}>
-              {state.state}
-            </option>
-          ))}
-        </Select>
-        <Select
-          label="Present Command"
-          name="present_command"
-          value={values.present_command || ""}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          error={touched.present_command ? errors.present_command : undefined}
-          disabled={isLoadingGeneric}
-        >
-          <option value="">Select Present Command</option>
-          {genericData?.states?.map((state) => (
-            <option key={state.id} value={state.id}>
-              {state.state}
-            </option>
-          ))}
-        </Select>
-      </div>
-      <Input
-        label="Command Post Date"
-        name="command_post_date"
-        type="date"
-        value={values.command_post_date || ""}
-        onChange={handleChange}
-        onBlur={handleBlur}
-        error={touched.command_post_date ? errors.command_post_date : undefined}
+      <PostingLocationFields
+        values={values as unknown as Record<string, unknown>}
+        setFieldValue={(field, value) => setFieldValue(field, value)}
+        errors={errors as Record<string, unknown>}
+        genericData={genericData}
+        disabled={isLoadingGeneric}
+        dateField="command_post_date"
       />
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <Select
+          label="Work Distribution"
+          name="work_distribution_id"
+          value={values.work_distribution_id ?? ""}
+          onChange={(e) => {
+            const val = e.target.value;
+            setFieldValue(
+              "work_distribution_id",
+              val === "" ? undefined : Number(val),
+            );
+          }}
+          onBlur={handleBlur}
+          disabled={basicInfoLocked || isLoadingGeneric}
+        >
+          <option value="">Not specified</option>
+          {genericData?.work_distributions?.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </Select>
+        <Select
+          label="Directorate"
+          name="directorate_id"
+          value={values.directorate_id ?? ""}
+          onChange={(e) => {
+            const val = e.target.value;
+            setFieldValue(
+              "directorate_id",
+              val === "" ? undefined : Number(val),
+            );
+          }}
+          onBlur={handleBlur}
+          disabled={isLoadingGeneric}
+        >
+          <option value="">Not specified</option>
+          {genericData?.directorates?.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </Select>
+      </div>
     </div>
   );
 };
@@ -1693,17 +1600,6 @@ const ReviewTab: React.FC<{
                 ) || "N/A"}
               </p>
             </div>
-            <div>
-              <p className="text-xs font-medium text-emerald-600 uppercase tracking-wide">
-                Training Institute
-              </p>
-              <p className="text-slate-900 font-medium">
-                {getTrainingInstituteName(
-                  values.training_institute_id,
-                  genericData?.training_institutes,
-                ) || "N/A"}
-              </p>
-            </div>
           </div>
           <div className="space-y-3">
             <div>
@@ -1739,19 +1635,10 @@ const ReviewTab: React.FC<{
             </div>
             <div>
               <p className="text-xs font-medium text-emerald-600 uppercase tracking-wide">
-                Assigned State
+                Current Posting
               </p>
               <p className="text-slate-900 font-medium">
-                {getStateName(values.assigned_state, genericData?.states) ||
-                  "Not Provided"}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs font-medium text-emerald-600 uppercase tracking-wide">
-                Custodial Center
-              </p>
-              <p className="text-slate-900 font-medium">
-                {getPrisonName(values.prison, genericData?.prisons) ||
+                {describePostingLocation(values, genericData) ||
                   "Not Provided"}
               </p>
             </div>
@@ -1839,18 +1726,17 @@ const EditStaffFormPage: React.FC = () => {
         department: staffData.data.department || "",
         duty: staffData.data.duty || "",
         work_distribution_id: staffData.data.work_distribution_id,
-        training_institute_id: staffData.data.training_institute_id,
+        training_institute_id: staffData.data.training_institute_id ?? "",
         directorate_id: staffData.data.directorate_id,
         staff_status_id: staffData.data.staff_status_id,
         present_rank: extractRankId(staffData.data.present_rank),
         initial_rank: extractRankId(staffData.data.initial_rank),
         level: staffData.data.level,
         step: staffData.data.step || "",
-        assigned_state:
-          getStateId(staffData.data.assigned_state, genericData?.states) ||
-          staffData.data.assigned_state ||
-          "",
-        prison: staffData.data.prison || "",
+        posting_category: staffData.data.posting_category || "",
+        posting_state_id: staffData.data.posting_state_id ?? "",
+        zone_id: staffData.data.zone_id ?? "",
+        prison: staffData.data.prison ? Number(staffData.data.prison) : "",
         dob: formatDateForInput(staffData.data.dob),
         date_of_first_appointment: formatDateForInput(
           staffData.data.date_of_first_appointment,
@@ -1861,12 +1747,6 @@ const EditStaffFormPage: React.FC = () => {
         command_post_date: formatDateForInput(staffData.data.command_post_date),
         state_of_origin: staffData.data.state_of_origin || "",
         lga: staffData.data.lga || "",
-        initial_command:
-          getStateName(staffData.data.initial_command, genericData?.states) ||
-          "",
-        present_command:
-          getStateName(staffData.data.present_command, genericData?.states) ||
-          "",
         file_no: staffData.data.file_no || "",
         ippis: staffData.data.ippis || "",
         description: staffData.data.description || "",
@@ -1908,7 +1788,9 @@ const EditStaffFormPage: React.FC = () => {
         initial_rank: "",
         level: undefined,
         step: "",
-        assigned_state: "",
+        posting_category: "",
+        posting_state_id: "",
+        zone_id: "",
         prison: "",
         dob: "",
         date_of_first_appointment: "",
@@ -1916,8 +1798,6 @@ const EditStaffFormPage: React.FC = () => {
         command_post_date: "",
         state_of_origin: "",
         lga: "",
-        initial_command: "",
-        present_command: "",
         file_no: "",
         ippis: "",
         description: "",
@@ -1930,14 +1810,37 @@ const EditStaffFormPage: React.FC = () => {
   // Handle save
   const handleSave = async (
     values: EditStaffFormValues,
-    formikHelpers?: { resetForm: () => void },
+    formikHelpers?: {
+      resetForm: () => void;
+      setErrors?: (errors: Record<string, string>) => void;
+    },
   ) => {
     if (!serviceNo) return;
+
+    const postingErrors = validatePostingLocation(
+      values as unknown as Record<string, unknown>,
+      "command_post_date",
+    );
+    if (Object.keys(postingErrors).length > 0) {
+      formikHelpers?.setErrors?.(postingErrors);
+      setActiveTab("posting");
+      toast.error("Complete the Current Posting section before saving.");
+      return;
+    }
 
     setIsSaving(true);
     try {
       // Extract only changed fields
       const changedFields = getChangedFields(values, initialValues);
+
+      // A posting is submitted as a whole block so the backend can resolve it.
+      const postingKeys = [...POSTING_LOCATION_FIELDS, "command_post_date"] as const;
+      const postingChanged = postingKeys.some((key) => key in changedFields);
+      if (postingChanged && values.posting_category) {
+        postingKeys.forEach((key) => {
+          (changedFields as Record<string, unknown>)[key] = values[key];
+        });
+      }
 
       const submitData: CreateStaffDTO = {
         ...changedFields,
@@ -2098,6 +2001,9 @@ const EditStaffFormPage: React.FC = () => {
                     genericData={genericData}
                     isLoadingGeneric={isLoadingGeneric}
                     restrictOriginFieldsForStaffUser={
+                      restrictBasicInfoForStaffUser
+                    }
+                    restrictBasicInfoForStaffUser={
                       restrictBasicInfoForStaffUser
                     }
                   />

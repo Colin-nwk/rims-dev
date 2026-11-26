@@ -71,11 +71,11 @@ class StatisticsService {
   }
 
   /**
-   * Get assigned state statistics
+   * Get posting state statistics (state each staff member is currently posted to)
    */
-  async getAssignedState(filters: StatisticsFilters = {}): Promise<StatItem[]> {
+  async getPostingState(filters: StatisticsFilters = {}): Promise<StatItem[]> {
     const response = await apiClient.get<ApiResponse<StatItem[]>>(
-      `${this.baseUrl}/assigned-state${this.buildQueryString(filters)}`,
+      `${this.baseUrl}/posting-state${this.buildQueryString(filters)}`,
     );
     return response.data.data;
   }
@@ -128,26 +128,6 @@ class StatisticsService {
   async getInitialRank(filters: StatisticsFilters = {}): Promise<StatItem[]> {
     const response = await apiClient.get<ApiResponse<StatItem[]>>(
       `${this.baseUrl}/initial-rank${this.buildQueryString(filters)}`,
-    );
-    return response.data.data;
-  }
-
-  /**
-   * Get initial command statistics
-   */
-  async getInitialCommand(filters: StatisticsFilters = {}): Promise<StatItem[]> {
-    const response = await apiClient.get<ApiResponse<StatItem[]>>(
-      `${this.baseUrl}/initial-command${this.buildQueryString(filters)}`,
-    );
-    return response.data.data;
-  }
-
-  /**
-   * Get present command statistics
-   */
-  async getPresentCommand(filters: StatisticsFilters = {}): Promise<StatItem[]> {
-    const response = await apiClient.get<ApiResponse<StatItem[]>>(
-      `${this.baseUrl}/present-command${this.buildQueryString(filters)}`,
     );
     return response.data.data;
   }
@@ -249,8 +229,8 @@ export const statisticsQueryKeys = {
     [...statisticsQueryKeys.all, "marital-status", filters] as const,
   stateOfOrigin: (filters: StatisticsFilters) =>
     [...statisticsQueryKeys.all, "state-of-origin", filters] as const,
-  assignedState: (filters: StatisticsFilters) =>
-    [...statisticsQueryKeys.all, "assigned-state", filters] as const,
+  postingState: (filters: StatisticsFilters) =>
+    [...statisticsQueryKeys.all, "posting-state", filters] as const,
   rank: (filters: StatisticsFilters) =>
     [...statisticsQueryKeys.all, "rank", filters] as const,
   educationType: (filters: StatisticsFilters) =>
@@ -261,10 +241,6 @@ export const statisticsQueryKeys = {
   // New query keys
   initialRank: (filters: StatisticsFilters) =>
     [...statisticsQueryKeys.all, "initial-rank", filters] as const,
-  initialCommand: (filters: StatisticsFilters) =>
-    [...statisticsQueryKeys.all, "initial-command", filters] as const,
-  presentCommand: (filters: StatisticsFilters) =>
-    [...statisticsQueryKeys.all, "present-command", filters] as const,
   zone: (filters: StatisticsFilters) =>
     [...statisticsQueryKeys.all, "zone", filters] as const,
   ageGroups: (filters: StatisticsFilters) =>
@@ -339,14 +315,14 @@ export const useStateOfOriginStats = (
   });
 };
 
-// Hook to fetch assigned state statistics
-export const useAssignedStateStats = (
+// Hook to fetch posting state statistics
+export const usePostingStateStats = (
   filters: StatisticsFilters = {},
   enabled: boolean = true,
 ) => {
   return useQuery({
-    queryKey: statisticsQueryKeys.assignedState(filters),
-    queryFn: () => statisticsService.getAssignedState(filters),
+    queryKey: statisticsQueryKeys.postingState(filters),
+    queryFn: () => statisticsService.getPostingState(filters),
     staleTime: 1000 * 60 * 5,
     enabled,
   });
@@ -409,32 +385,6 @@ export const useInitialRankStats = (
   return useQuery({
     queryKey: statisticsQueryKeys.initialRank(filters),
     queryFn: () => statisticsService.getInitialRank(filters),
-    staleTime: 1000 * 60 * 5,
-    enabled,
-  });
-};
-
-// Hook to fetch initial command statistics
-export const useInitialCommandStats = (
-  filters: StatisticsFilters = {},
-  enabled: boolean = true,
-) => {
-  return useQuery({
-    queryKey: statisticsQueryKeys.initialCommand(filters),
-    queryFn: () => statisticsService.getInitialCommand(filters),
-    staleTime: 1000 * 60 * 5,
-    enabled,
-  });
-};
-
-// Hook to fetch present command statistics
-export const usePresentCommandStats = (
-  filters: StatisticsFilters = {},
-  enabled: boolean = true,
-) => {
-  return useQuery({
-    queryKey: statisticsQueryKeys.presentCommand(filters),
-    queryFn: () => statisticsService.getPresentCommand(filters),
     staleTime: 1000 * 60 * 5,
     enabled,
   });

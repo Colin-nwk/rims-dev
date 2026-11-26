@@ -172,11 +172,13 @@ export function StaffPostingsTable({
             <MapPin className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
             <div>
               <p className="font-medium text-slate-900">
-                {row.original.station_name}
+                {row.original.station_name || "Unknown location"}
               </p>
-              <p className="text-sm text-slate-500 mt-0.5">
-                {row.original.station_location || "Location not set"}
-              </p>
+              {row.original.station_location && (
+                <p className="text-sm text-slate-500 mt-0.5">
+                  {row.original.station_location}
+                </p>
+              )}
             </div>
           </div>
         ),
@@ -184,11 +186,11 @@ export function StaffPostingsTable({
       },
       {
         id: "type",
-        header: "Type",
-        accessorKey: "type",
+        header: "Posted To",
+        accessorFn: (row) => row.posting_category || row.type || "",
         cell: ({ row }) => (
           <span className="inline-flex whitespace-nowrap items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700">
-            {formatTypeLabel(row.original.type)}
+            {formatTypeLabel(row.original.posting_category || row.original.type || "")}
           </span>
         ),
         size: 140,

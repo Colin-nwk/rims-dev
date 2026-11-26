@@ -72,7 +72,7 @@ class Complaint extends Model
 
     public function getStateId()
     {
-        return $this->creator?->assigned_state;
+        return $this->creator?->posting_state_id;
     }
 
     public function getZoneId()

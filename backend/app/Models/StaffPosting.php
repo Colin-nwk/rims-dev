@@ -23,6 +23,11 @@ class StaffPosting extends Model
     protected $fillable = [
         'service_no',
         'type',
+        'posting_category',
+        'zone_id',
+        'state_id',
+        'prison_id',
+        'training_institute_id',
         'station_name',
         'station_location',
         'start_date',
@@ -50,6 +55,9 @@ class StaffPosting extends Model
     public $filterable = [
         'service_no',
         'type',
+        'posting_category',
+        'state_id',
+        'zone_id',
         'status',
         'station_name',
     ];
@@ -60,6 +68,26 @@ class StaffPosting extends Model
     public function staff(): BelongsTo
     {
         return $this->belongsTo(Staff::class, 'service_no', 'service_no');
+    }
+
+    public function state(): BelongsTo
+    {
+        return $this->belongsTo(State::class, 'state_id');
+    }
+
+    public function zone(): BelongsTo
+    {
+        return $this->belongsTo(Zone::class, 'zone_id');
+    }
+
+    public function prison(): BelongsTo
+    {
+        return $this->belongsTo(Prison::class, 'prison_id');
+    }
+
+    public function trainingInstitute(): BelongsTo
+    {
+        return $this->belongsTo(TrainingInstitute::class, 'training_institute_id');
     }
 
     /**
@@ -100,11 +128,16 @@ class StaffPosting extends Model
      */
     public function getTypeLabelAttribute(): string
     {
-        return match ($this->type) {
+        return match ($this->posting_category ?? $this->type) {
+            'headquarters' => 'Headquarters',
+            'zone' => 'Zone',
+            'state' => 'State',
+            'custodial_center' => 'Custodial Center',
+            'special_institute' => 'Special Institute',
             'farm_center' => 'Farm Center',
             'training_school' => 'Training School',
             'other' => 'Other',
-            default => ucfirst(str_replace('_', ' ', $this->type)),
+            default => ucfirst(str_replace('_', ' ', (string) $this->type)),
         };
     }
 }

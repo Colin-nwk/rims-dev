@@ -148,7 +148,10 @@ class RimsMigrationService
             'email' => filled(trim((string) $oldStaffRecord->email)) ? trim((string) $oldStaffRecord->email) : null,
             'password' => $oldStaffRecord->pwrd ?: $fallbackPasswordHash,
             'phone_number' => $oldStaffRecord->phone,
-            'assigned_state' => $this->parseInteger($oldStaffRecord->assigned_state),
+            'posting_category' => $this->parseInteger($oldStaffRecord->prison)
+                ? PostingResolver::CUSTODIAL_CENTER
+                : ($this->parseInteger($oldStaffRecord->assigned_state) ? PostingResolver::STATE : null),
+            'posting_state_id' => $this->parseInteger($oldStaffRecord->assigned_state),
             'prison' => $this->parseInteger($oldStaffRecord->prison),
             'surname' => $oldStaffRecord->sname,
             'first_name' => $oldStaffRecord->fname,
@@ -162,8 +165,6 @@ class RimsMigrationService
             'date_of_first_appointment' => $this->parseDate($oldStaffRecord->first_appt_date),
             'present_appointment_date' => $this->parseDate($oldStaffRecord->present_appt_date),
             'command_post_date' => $this->parseDate($oldStaffRecord->presentCommand_post_date),
-            'initial_command' => $oldStaffRecord->initialCommand,
-            'present_command' => $oldStaffRecord->presentCommand,
             'state_of_origin' => $oldStaffRecord->stateOfOrigin,
             'lga' => $oldStaffRecord->lga,
             'department' => $oldStaffRecord->dept,

@@ -68,7 +68,7 @@ class StaffReportTest extends TestCase
         ])->assertUnprocessable()->assertJsonValidationErrors('criteria.bank_account');
     }
 
-    public function test_options_expose_only_supported_document_formats_and_hide_assigned_state_column(): void
+    public function test_options_expose_only_supported_document_formats_and_hide_posting_state_column(): void
     {
         $zone = Zone::factory()->create(['zone' => 'Zone A']);
         $staff = Staff::factory()->create();
@@ -93,7 +93,7 @@ class StaffReportTest extends TestCase
             ->assertJsonPath('data.missing_fields.0.id', 'email');
 
         $columnKeys = collect($response->json('data.columns'))->pluck('key');
-        $this->assertNotContains('assigned_state', $columnKeys);
+        $this->assertNotContains('posting_state_id', $columnKeys);
     }
 
     public function test_additional_quality_and_date_filters_use_the_same_population(): void
@@ -192,14 +192,14 @@ class StaffReportTest extends TestCase
             ->assertJsonPath('data.details.rows.0.id', $missing->service_no);
     }
 
-    public function test_zone_filter_resolves_zone_through_assigned_state_when_staff_zone_is_missing(): void
+    public function test_zone_filter_resolves_zone_through_posting_state_when_staff_zone_is_missing(): void
     {
         $matchingZone = Zone::factory()->create();
         $otherZone = Zone::factory()->create();
         $matchingState = State::factory()->create(['zone_id' => $matchingZone->id]);
         $otherState = State::factory()->create(['zone_id' => $otherZone->id]);
-        $matching = Staff::factory()->create(['zone_id' => null, 'assigned_state' => $matchingState->id]);
-        Staff::factory()->create(['zone_id' => null, 'assigned_state' => $otherState->id]);
+        $matching = Staff::factory()->create(['zone_id' => null, 'posting_state_id' => $matchingState->id]);
+        Staff::factory()->create(['zone_id' => null, 'posting_state_id' => $otherState->id]);
 
         $response = $this->actingAs($this->actor)->postJson('/api/v1/staff-reports/query', [
             'criteria' => ['zone_ids' => [$matchingZone->id]],

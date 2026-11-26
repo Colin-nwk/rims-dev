@@ -45,7 +45,7 @@ export interface AllStatistics {
   gender: StatItem[];
   marital_status: StatItem[];
   state_of_origin: StatItem[];
-  assigned_state: StatItem[];
+  posting_state: StatItem[];
   present_rank: StatItem[];
   level: StatItem[];
   department: StatItem[];
@@ -55,8 +55,6 @@ export interface AllStatistics {
   appointment_by_month: StatItem[];
   // New statistics
   initial_rank?: StatItem[];
-  initial_command?: StatItem[];
-  present_command?: StatItem[];
   zone?: StatItem[];
   age_groups?: StatItem[];
   prison?: StatItem[];
@@ -68,7 +66,7 @@ export interface AllStatistics {
 // Filters for statistics queries
 export interface StatisticsFilters {
   state_of_origin?: string;
-  assigned_state?: number;
+  posting_state_id?: number;
   sex?: string;
   present_rank?: string;
   level?: string;
@@ -82,8 +80,6 @@ export interface StatisticsFilters {
   marital_status?: string;
   // New filters
   initial_rank?: string;
-  present_command?: string;
-  initial_command?: string;
   prison?: number;
   lga?: string;
   age_range?: string;

@@ -41,7 +41,7 @@ class StaffReportService
     ];
 
     private const RELATIONSHIPS = [
-        'assignedState:id,state,zone_id',
+        'postingState:id,state,zone_id',
         'prisonRelation:id,prison_name,state_id',
         'presentRank:id,title',
         'initialRank:id,title',
@@ -101,11 +101,11 @@ class StaffReportService
             $zoneIds = $filters['zone_ids'];
             $query->where(function (Builder $zones) use ($zoneIds): void {
                 $zones->whereIn('staff.zone_id', $zoneIds)
-                    ->orWhereHas('assignedState', fn (Builder $state) => $state->whereIn('zone_id', $zoneIds))
+                    ->orWhereHas('postingState', fn (Builder $state) => $state->whereIn('zone_id', $zoneIds))
                     ->orWhereHas('prisonRelation.state', fn (Builder $state) => $state->whereIn('zone_id', $zoneIds));
             });
         }
-        $this->applyListFilter($query, $filters, 'state_ids', 'staff.assigned_state');
+        $this->applyListFilter($query, $filters, 'state_ids', 'staff.posting_state_id');
         $this->applyListFilter($query, $filters, 'prison_ids', 'staff.prison');
         $this->applyListFilter($query, $filters, 'departments', 'staff.department');
 
@@ -221,7 +221,7 @@ class StaffReportService
             'training_institutes' => TrainingInstitute::query()->orderBy('name')->get(['id', 'name']),
             'rankings' => Ranking::query()->whereIn('id', $ids('present_rank'))->orderBy('title')->get(['id', 'title as name']),
             'zones' => Zone::query()->orderBy('zone')->get(['id', 'zone as name']),
-            'states' => State::query()->whereIn('id', $ids('assigned_state'))->orderBy('state')->get(['id', 'state as name', 'zone_id']),
+            'states' => State::query()->whereIn('id', $ids('posting_state_id'))->orderBy('state')->get(['id', 'state as name', 'zone_id']),
             'prisons' => Prison::query()->whereIn('id', $ids('prison'))->orderBy('prison_name')->get(['id', 'prison_name as name', 'state_id']),
             'blood_groups' => $detailValues('blood_group'),
             'genotypes' => $detailValues('genotype'),
@@ -268,13 +268,13 @@ class StaffReportService
             'by_staff_status' => $this->groupedLookup($query, 'staff_status_id', Status::class, 'name'),
             'by_rank' => $this->groupedLookup($query, 'present_rank', Ranking::class, 'title'),
             'by_directorate' => $this->groupedLookup($query, 'directorate_id', Directorate::class, 'name'),
-            'by_state' => $this->groupedLookup($query, 'assigned_state', State::class, 'state'),
+            'by_state' => $this->groupedLookup($query, 'posting_state_id', State::class, 'state'),
             'data_completeness' => [
                 'missing_email' => (clone $query)->where(fn (Builder $q) => $q->whereNull('staff.email')->orWhere('staff.email', ''))->count(),
                 'missing_photo' => (clone $query)->where(fn (Builder $q) => $q->whereNull('staff.photo')->orWhere('staff.photo', ''))->count(),
                 'missing_date_of_birth' => (clone $query)->whereNull('staff.dob')->count(),
                 'missing_rank' => (clone $query)->whereNull('staff.present_rank')->count(),
-                'missing_location' => (clone $query)->whereNull('staff.assigned_state')->count(),
+                'missing_location' => (clone $query)->whereNull('staff.posting_state_id')->count(),
             ],
         ];
     }
@@ -299,7 +299,7 @@ class StaffReportService
             'staff.email', 'staff.phone_number', 'staff.sex', 'staff.photo', 'staff.status', 'staff.is_verified',
             'staff.staff_status_id', 'staff.present_rank', 'staff.initial_rank', 'staff.level', 'staff.step',
             'staff.department', 'staff.directorate_id', 'staff.work_distribution_id', 'staff.training_institute_id',
-            'staff.zone_id', 'staff.assigned_state', 'staff.prison', 'staff.station', 'staff.state_of_origin',
+            'staff.zone_id', 'staff.posting_category', 'staff.posting_state_id', 'staff.prison', 'staff.station', 'staff.state_of_origin',
             'staff.lga', 'staff.dob', 'staff.date_of_first_appointment', 'staff.present_appointment_date',
             'staff.duty', 'staff.last_login', 'staff.created_at', 'staff.updated_at',
         ])->with(self::RELATIONSHIPS);
@@ -349,7 +349,7 @@ class StaffReportService
                 'training_institute' => $staff->trainingInstitute?->name,
             ],
             'location' => [
-                'state' => $staff->assignedState?->state,
+                'state' => $staff->postingState?->state,
                 'prison' => $staff->prisonRelation?->prison_name,
                 'station' => $staff->station,
             ],

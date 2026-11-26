@@ -32,9 +32,7 @@ class StaffPostingApprovalTest extends TestCase
 
         $data = [
             'service_no' => 'POST_TEST_01',
-            'type' => 'farm_center',
-            'station_name' => 'Test Farm Center',
-            'station_location' => '123 Test Road',
+            'posting_category' => 'headquarters',
             'start_date' => '2024-01-15',
             'status' => 'active',
             'reason' => 'Routine posting',
@@ -58,7 +56,6 @@ class StaffPostingApprovalTest extends TestCase
         // Verify posting record was NOT created yet
         $this->assertDatabaseMissing('staff_postings', [
             'service_no' => 'POST_TEST_01',
-            'station_name' => 'Test Farm Center',
         ]);
     }
 
@@ -332,8 +329,7 @@ class StaffPostingApprovalTest extends TestCase
 
         $data = [
             'service_no' => 'STAFF_POST_01',
-            'type' => 'farm_center',
-            'station_name' => 'Self Service Station',
+            'posting_category' => 'headquarters',
             'start_date' => '2024-01-15',
             'status' => 'active',
         ];

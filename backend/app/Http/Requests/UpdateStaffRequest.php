@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests;
 
+use App\Services\PostingResolver;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
 
 class UpdateStaffRequest extends FormRequest
 {
@@ -37,16 +39,11 @@ class UpdateStaffRequest extends FormRequest
             'dob' => 'nullable|date',
             'date_of_first_appointment' => 'nullable|date',
             'present_appointment_date' => 'nullable|date',
-            'command_post_date' => 'nullable|date',
-            'initial_command' => 'nullable|integer|exists:states,id',
-            'present_command' => 'nullable|integer|exists:states,id',
             'state_of_origin' => 'nullable|string',
             'lga' => 'nullable|string',
-            'assigned_state' => 'nullable|integer|exists:states,id',
-            'prison' => 'nullable|integer|exists:prisons,id',
+            ...PostingResolver::rules('command_post_date'),
             'department' => 'nullable|string',
             'work_distribution_id' => 'nullable|integer|exists:work_distributions,id',
-            'training_institute_id' => 'nullable|integer|exists:training_institutes,id',
             'directorate_id' => 'nullable|integer|exists:directorates,id',
             'staff_status_id' => 'nullable|integer|exists:statuses,id',
             'file_no' => 'nullable|string',
@@ -95,7 +92,15 @@ class UpdateStaffRequest extends FormRequest
             'education.*.end_date' => 'nullable|date|after_or_equal:education.*.start_date',
             'education.*.url' => 'nullable',
 
-            'photo' => 'nullable|image|max:2048',
+            'photo' => 'nullable|image|max:5120',
         ];
+    }
+
+    /**
+     * Ensure a custodial centre belongs to the chosen state.
+     */
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(fn (Validator $v) => PostingResolver::validateCustodialState($v, $this->all()));
     }
 }

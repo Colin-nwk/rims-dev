@@ -230,7 +230,7 @@ class StaffAuthControllerTest extends TestCase
         $staff = Staff::factory()->create([
             'password' => Hash::make('password'),
             'status' => 1,
-            'assigned_state' => $state->id,
+            'posting_state_id' => $state->id,
             'last_login' => null,
         ]);
 

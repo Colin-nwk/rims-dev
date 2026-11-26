@@ -34,7 +34,7 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
     const newFilters = { ...filters, zone_id: zoneId };
     // Reset state and prison if zone changes
     if (filters.zone_id !== zoneId) {
-      newFilters.assigned_state = undefined;
+      newFilters.posting_state_id = undefined;
       newFilters.prison = undefined;
     }
     onFiltersChange(newFilters);
@@ -42,8 +42,8 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
 
   const handleStateChange = (value: string) => {
     const parsed = value === "" ? undefined : Number(value);
-    const newFilters = { ...filters, assigned_state: parsed };
-    if (filters.assigned_state !== parsed) {
+    const newFilters = { ...filters, posting_state_id: parsed };
+    if (filters.posting_state_id !== parsed) {
       newFilters.prison = undefined;
     }
     onFiltersChange(newFilters);
@@ -78,15 +78,15 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
     }
 
     // If state is selected, further filter by that state
-    if (filters.assigned_state != null) {
-      const selectedStateId = Number(filters.assigned_state);
+    if (filters.posting_state_id != null) {
+      const selectedStateId = Number(filters.posting_state_id);
       filtered = filtered.filter(
         (prison) => prison.state_id === selectedStateId,
       );
     }
 
     return filtered;
-  }, [genericData, filters.zone_id, filters.assigned_state]);
+  }, [genericData, filters.zone_id, filters.posting_state_id]);
 
   const hasActiveFilters = Object.values(filters).some(
     (val) => val !== undefined && val !== "",
@@ -202,10 +202,10 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
           </select>
         </div>
 
-        {/* Assigned State */}
+        {/* Posting State */}
         <div>
           <label className="block mb-1 text-sm font-medium text-slate-700">
-            Assigned State
+            Posting State
             {filters.zone_id && (
               <span className="ml-1 text-xs text-slate-500">
                 (filtered by zone)
@@ -214,8 +214,8 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
           </label>
           <select
             value={
-              filters.assigned_state != null
-                ? String(filters.assigned_state)
+              filters.posting_state_id != null
+                ? String(filters.posting_state_id)
                 : ""
             }
             onChange={(e) => handleStateChange(e.target.value)}
@@ -237,7 +237,7 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
         <div>
           <label className="block mb-1 text-sm font-medium text-slate-700">
             Assigned Location
-            {(filters.zone_id || filters.assigned_state) && (
+            {(filters.zone_id || filters.posting_state_id) && (
               <span className="ml-1 text-xs text-slate-500">(filtered)</span>
             )}
           </label>
@@ -249,11 +249,11 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
                 e.target.value ? Number(e.target.value) : "",
               )
             }
-            disabled={isLoadingGeneric || !filters.assigned_state}
+            disabled={isLoadingGeneric || !filters.posting_state_id}
             className="w-full px-3 py-2 text-sm transition-colors border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 disabled:opacity-50"
           >
             <option value="">
-              {filters.assigned_state
+              {filters.posting_state_id
                 ? `All locations in State`
                 : "Select State First"}
             </option>

@@ -250,8 +250,8 @@ export default function StaffProfile() {
               icon={Calendar}
             />
             <InfoItem
-              label="Assigned State"
-              value={staff.assigned_state_name}
+              label="Posting State"
+              value={staff.posting_state_name}
               icon={MapPin}
             />
           </div>

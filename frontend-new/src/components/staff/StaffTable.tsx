@@ -12,7 +12,6 @@ import {
 } from "@tanstack/react-table";
 import { Staff } from "@/lib/api/staff";
 import { getFileUrl } from "@/lib/api";
-import { getStateName } from "@/lib/helpers/genericDataHelpers";
 import {
   ChevronUp,
   ChevronDown,
@@ -160,9 +159,9 @@ export const StaffTable: React.FC<StaffTableProps> = ({
       ),
     },
     {
-      id: "present_command",
-      header: "Present Command",
-      accessorFn: (row) => getStateName(row.present_command) || "",
+      id: "station",
+      header: "Current Posting",
+      accessorFn: (row) => row.station || "",
       cell: ({ getValue }) => (
         <span className="text-sm text-slate-600">
           {(getValue() as string) || "N/A"}

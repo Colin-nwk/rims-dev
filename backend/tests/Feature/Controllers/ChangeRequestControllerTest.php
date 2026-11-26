@@ -117,7 +117,8 @@ class ChangeRequestControllerTest extends TestCase
             'model_id' => null,
             'type' => 'UPDATE',
             'data' => [
-                'assigned_state' => $state->id,
+                'posting_category' => 'custodial_center',
+                'posting_state_id' => $state->id,
             ],
             'service_no' => 'SVC_UI_001',
         ]);
@@ -130,6 +131,7 @@ class ChangeRequestControllerTest extends TestCase
         $matching = $records->first(fn (mixed $item) => is_array($item) && ($item['service_no'] ?? null) === 'SVC_UI_001');
 
         $this->assertIsArray($matching);
-        $this->assertSame($state->state, $matching['data_ui']['assigned_state'] ?? null);
+        $this->assertSame($state->state, $matching['data_ui']['posting_state_id'] ?? null);
+        $this->assertSame('Custodial Center', $matching['data_ui']['posting_category'] ?? null);
     }
 }

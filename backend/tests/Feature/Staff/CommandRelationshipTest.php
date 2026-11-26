@@ -2,8 +2,10 @@
 
 namespace Tests\Feature\Staff;
 
+use App\Models\Prison;
 use App\Models\Staff;
 use App\Models\State;
+use App\Models\Zone;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -11,30 +13,28 @@ class CommandRelationshipTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_staff_commands_relationship()
+    public function test_staff_posting_relationships()
     {
-        // Create states
-        $state1 = State::factory()->create(['state' => 'Lagos']);
-        $state2 = State::factory()->create(['state' => 'Abuja']);
+        $zone = Zone::factory()->create();
+        $state = State::factory()->create(['state' => 'Lagos', 'zone_id' => $zone->id]);
+        $prison = Prison::factory()->create(['state_id' => $state->id, 'prison_name' => 'Ikoyi']);
 
-        // Create staff with linked commands
         $staff = Staff::factory()->create([
-            'initial_command' => $state1->id,
-            'present_command' => $state2->id,
-            'assigned_state' => $state1->id,
+            'posting_category' => 'custodial_center',
+            'posting_state_id' => $state->id,
+            'prison' => $prison->id,
+            'zone_id' => $zone->id,
         ]);
 
-        // Refresh model
         $staff->refresh();
 
-        // Assert relationships
-        $this->assertInstanceOf(State::class, $staff->initialCommand);
-        $this->assertEquals('Lagos', $staff->initialCommand->state);
+        $this->assertInstanceOf(State::class, $staff->postingState);
+        $this->assertEquals('Lagos', $staff->postingState->state);
 
-        $this->assertInstanceOf(State::class, $staff->presentCommand);
-        $this->assertEquals('Abuja', $staff->presentCommand->state);
+        $this->assertInstanceOf(Prison::class, $staff->prisonRelation);
+        $this->assertEquals('Ikoyi', $staff->prisonRelation->prison_name);
 
-        $this->assertInstanceOf(State::class, $staff->assignedState);
-        $this->assertEquals('Lagos', $staff->assignedState->state);
+        $this->assertInstanceOf(Zone::class, $staff->zone);
+        $this->assertEquals($zone->id, $staff->zone->id);
     }
 }

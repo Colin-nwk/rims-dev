@@ -1,3 +1,6 @@
+import type {
+  PostingCategory,
+} from "@/lib/helpers/postingLocation";
 /**
  * Staff API Types
  * Matching backend Staff model structure
@@ -73,7 +76,7 @@ export interface Staff {
   // Work Information
   department?: string;
   work_distribution_id?: number;
-  training_institute_id?: number;
+  training_institute_id?: number | null;
   directorate_id?: number;
   staff_status_id?: number;
   duty?: string;
@@ -83,9 +86,10 @@ export interface Staff {
   initial_rank_name?: string;
   level?: number;
   step?: string;
-  assigned_state?: string;
-  prison?: string;
-  zone_id?: number;
+  posting_category?: PostingCategory | null;
+  posting_state_id?: number | null;
+  prison?: string | number | null;
+  zone_id?: number | null;
 
   // Dates
   dob?: string;
@@ -96,9 +100,9 @@ export interface Staff {
   // Location
   state_of_origin?: string;
   lga?: string;
-  initial_command?: string | number | StaffCommandState | null;
-  present_command?: string | number | StaffCommandState | null;
   station?: string | null;
+  /** Eager-loaded relations */
+  posting_state?: StaffCommandState | null;
 
   // Administrative
   file_no?: string;
@@ -138,15 +142,17 @@ export interface CreateStaffDTO {
   department?: string;
   duty?: string;
   work_distribution_id?: number;
-  training_institute_id?: number;
+  training_institute_id?: number | "";
   directorate_id?: number;
   staff_status_id?: number;
   present_rank?: string;
   initial_rank?: string;
   level?: number;
   step?: string;
-  assigned_state?: string;
-  prison?: string;
+  posting_category?: PostingCategory | "";
+  posting_state_id?: number | "";
+  zone_id?: number | "";
+  prison?: number | "";
 
   // Dates
   dob?: string;
@@ -157,8 +163,6 @@ export interface CreateStaffDTO {
   // Location
   state_of_origin?: string;
   lga?: string;
-  initial_command?: string;
-  present_command?: string;
 
   // Administrative
   file_no?: string;
@@ -188,15 +192,17 @@ export interface UpdateStaffDTO {
   department?: string;
   duty?: string;
   work_distribution_id?: number;
-  training_institute_id?: number;
+  training_institute_id?: number | "";
   directorate_id?: number;
   staff_status_id?: number;
   present_rank?: string;
   initial_rank?: string;
   level?: number;
   step?: string;
-  assigned_state?: string;
-  prison?: string;
+  posting_category?: PostingCategory | "";
+  posting_state_id?: number | "";
+  zone_id?: number | "";
+  prison?: number | "";
 
   dob?: string;
   date_of_first_appointment?: string;
@@ -205,8 +211,6 @@ export interface UpdateStaffDTO {
 
   state_of_origin?: string;
   lga?: string;
-  initial_command?: string;
-  present_command?: string;
 
   file_no?: string;
   ippis?: string;
@@ -234,7 +238,7 @@ export interface StaffIDCardData {
   photo?: string;
   status: number;
   sex?: string;
-  assigned_state_name?: string;
+  posting_state_name?: string;
   station?: string | null;
   updated_at?: string;
 }
@@ -256,7 +260,7 @@ export interface AssignRoleDTO {
 // Staff filters for list query
 export interface StaffFilters {
   staff_status_id?: number;
-  assigned_state?: number;
+  posting_state_id?: number;
   prison?: number;
   sex?: string;
   initial_rank?: string;

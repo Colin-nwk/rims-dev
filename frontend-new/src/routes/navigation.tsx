@@ -27,21 +27,6 @@ export const mainNavItems: NavItem[] = [
     path: ROUTES.DASHBOARD,
   },
   {
-    name: "Qualifications",
-    icon: <FolderOpen className="w-5 h-5" />,
-    path: ROUTES.QUALIFICATIONS,
-  },
-  {
-    name: "Personnel Documents",
-    icon: <FolderOpenDot className="w-5 h-5" />,
-    path: ROUTES.PERSONNEL_DOCUMENTS,
-  },
-  {
-    name: "Help Desk",
-    icon: <HelpCircle className="w-5 h-5" />,
-    path: ROUTES.HELP_DESK,
-  },
-  {
     name: "Staff Directory",
     icon: <Users className="w-5 h-5" />,
     path: ROUTES.STAFF_DIRECTORY,
@@ -54,10 +39,14 @@ export const mainNavItems: NavItem[] = [
     adminOnly: true,
   },
   {
-    name: "Admin Users Directory",
-    icon: <UserCog className="w-5 h-5" />,
-    path: ROUTES.ADMIN_USERS_DIRECTORY,
-    adminOnly: true,
+    name: "Personnel Documents",
+    icon: <FolderOpenDot className="w-5 h-5" />,
+    path: ROUTES.PERSONNEL_DOCUMENTS,
+  },
+  {
+    name: "Qualifications",
+    icon: <FolderOpen className="w-5 h-5" />,
+    path: ROUTES.QUALIFICATIONS,
   },
   {
     name: "Approvals",
@@ -84,9 +73,20 @@ export const mainNavItems: NavItem[] = [
     adminOnly: true,
     requiredPermission: "report.view",
   },
+  {
+    name: "Help Desk",
+    icon: <HelpCircle className="w-5 h-5" />,
+    path: ROUTES.HELP_DESK,
+  },
 ];
 
 export const othersNavItems: NavItem[] = [
+  {
+    name: "Admin Users Directory",
+    icon: <UserCog className="w-5 h-5" />,
+    path: ROUTES.ADMIN_USERS_DIRECTORY,
+    adminOnly: true,
+  },
   {
     name: "Roles & Permissions",
     icon: <Shield className="w-5 h-5" />,

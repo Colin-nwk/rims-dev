@@ -46,12 +46,10 @@ class StatisticsService
             'gender' => $this->getGenderDistribution($filters, $totalStaff),
             'marital_status' => $this->getMaritalStatusDistribution($filters, $totalDetails),
             'state_of_origin' => $this->getStateOfOriginDistribution($filters, $totalStaff),
-            'assigned_state' => $this->getAssignedStateDistribution($filters, $totalStaff),
+            'posting_state' => $this->getPostingStateDistribution($filters, $totalStaff),
             'zone' => $this->getZoneDistribution($filters, $totalStaff),
             'present_rank' => $this->getPresentRankDistribution($filters, $totalStaff),
             'initial_rank' => $this->getInitialRankDistribution($filters, $totalStaff),
-            'initial_command' => $this->getInitialCommandDistribution($filters, $totalStaff),
-            'present_command' => $this->getPresentCommandDistribution($filters, $totalStaff),
             'level' => $this->getLevelDistribution($filters, $totalStaff),
             'department' => $this->getDepartmentDistribution($filters, $totalStaff),
             'education_type' => $this->getEducationTypeDistribution($totalEducation),
@@ -90,12 +88,13 @@ class StatisticsService
         return $this->getStateOfOriginDistribution($filters, $total);
     }
 
-    public function getAssignedStateStats(array $filters = []): array
+    public function getPostingStateStats(array $filters = []): array
     {
+        $filters = $this->normalizeFilters($filters);
         $query = $this->buildStaffQuery($filters);
         $total = (clone $query)->count();
 
-        return $this->getAssignedStateDistribution($filters, $total);
+        return $this->getPostingStateDistribution($filters, $total);
     }
 
     public function getZoneStats(array $filters = []): array
@@ -146,22 +145,6 @@ class StatisticsService
         return $this->getInitialRankDistribution($filters, $total);
     }
 
-    public function getInitialCommandStats(array $filters = []): array
-    {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getInitialCommandDistribution($filters, $total);
-    }
-
-    public function getPresentCommandStats(array $filters = []): array
-    {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getPresentCommandDistribution($filters, $total);
-    }
-
     public function getEducationTypeStats(array $filters = []): array
     {
         $total = StaffEducation::count();
@@ -189,12 +172,29 @@ class StatisticsService
     }
 
     /**
+     * Map legacy filter keys onto the current posting columns.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    private function normalizeFilters(array $filters): array
+    {
+        if (isset($filters['assigned_state']) && ! isset($filters['posting_state_id'])) {
+            $filters['posting_state_id'] = $filters['assigned_state'];
+        }
+        unset($filters['assigned_state']);
+
+        return $filters;
+    }
+
+    /**
      * Build base staff query with filters applied.
      *
      * @param  array<string, mixed>  $filters
      */
     private function buildStaffQuery(array $filters): \Illuminate\Database\Eloquent\Builder
     {
+        $filters = $this->normalizeFilters($filters);
         $query = Staff::query();
 
         if (isset($filters['state_of_origin'])) {
@@ -211,16 +211,16 @@ class StatisticsService
             }
         }
 
-        if (isset($filters['assigned_state'])) {
-            $value = $filters['assigned_state'];
+        if (isset($filters['posting_state_id'])) {
+            $value = $filters['posting_state_id'];
             if ($value === '' || $value === null) {
                 // Skip empty
             } elseif (is_numeric($value)) {
-                $query->where('staff.assigned_state', (int) $value);
+                $query->where('staff.posting_state_id', (int) $value);
             } else {
                 $stateId = State::query()->where('state', (string) $value)->value('id');
                 if ($stateId) {
-                    $query->where('staff.assigned_state', $stateId);
+                    $query->where('staff.posting_state_id', $stateId);
                 } else {
                     $query->whereRaw('1 = 0');
                 }
@@ -237,14 +237,6 @@ class StatisticsService
 
         if (isset($filters['initial_rank'])) {
             $query->where('staff.initial_rank', $filters['initial_rank']);
-        }
-
-        if (isset($filters['present_command'])) {
-            $query->where('staff.present_command', $filters['present_command']);
-        }
-
-        if (isset($filters['initial_command'])) {
-            $query->where('staff.initial_command', $filters['initial_command']);
         }
 
         if (isset($filters['level'])) {
@@ -296,15 +288,12 @@ class StatisticsService
         }
 
         if (isset($filters['zone_id'])) {
-            // Filter by zone via states table
-            $query->whereHas('assignedState', function ($q) use ($filters) {
-                $q->where('zone_id', $filters['zone_id']);
-            });
+            $query->where('staff.zone_id', $filters['zone_id']);
         }
 
         if (isset($filters['zone'])) {
-            // Filter by zone letter (e.g., "A", "B", "C") via states table
-            $query->whereHas('assignedState', function ($q) use ($filters) {
+            // Filter by zone letter (e.g., "A", "B", "C")
+            $query->whereHas('zone', function ($q) use ($filters) {
                 $q->where('zone', $filters['zone']);
             });
         }
@@ -332,6 +321,7 @@ class StatisticsService
      */
     private function buildDetailsQuery(array $filters): \Illuminate\Database\Eloquent\Builder
     {
+        $filters = $this->normalizeFilters($filters);
         $query = StaffDetail::query();
 
         if (isset($filters['marital_status'])) {
@@ -352,8 +342,8 @@ class StatisticsService
                         $q->whereRaw('UPPER(state_of_origin) = ?', [$stateOrigin]);
                     }
                 }
-                if (isset($filters['assigned_state'])) {
-                    $q->where('assigned_state', $filters['assigned_state']);
+                if (isset($filters['posting_state_id'])) {
+                    $q->where('posting_state_id', $filters['posting_state_id']);
                 }
                 if (isset($filters['sex'])) {
                     $q->where('sex', $filters['sex']);
@@ -374,20 +364,12 @@ class StatisticsService
                     $q->where('training_institute_id', $filters['training_institute_id']);
                 }
                 if (isset($filters['zone_id'])) {
-                    $q->whereHas('assignedState', function ($zoneQ) use ($filters) {
-                        $zoneQ->where('zone_id', $filters['zone_id']);
-                    });
+                    $q->where('zone_id', $filters['zone_id']);
                 }
                 if (isset($filters['zone'])) {
-                    $q->whereHas('assignedState', function ($zoneQ) use ($filters) {
+                    $q->whereHas('zone', function ($zoneQ) use ($filters) {
                         $zoneQ->where('zone', $filters['zone']);
                     });
-                }
-                if (isset($filters['present_command'])) {
-                    $q->where('present_command', $filters['present_command']);
-                }
-                if (isset($filters['initial_command'])) {
-                    $q->where('initial_command', $filters['initial_command']);
                 }
                 if (isset($filters['present_rank'])) {
                     $q->where('present_rank', $filters['present_rank']);
@@ -410,7 +392,7 @@ class StatisticsService
     private function hasStaffFilters(array $filters): bool
     {
         return isset($filters['state_of_origin'])
-            || isset($filters['assigned_state'])
+            || isset($filters['posting_state_id'])
             || isset($filters['sex'])
             || isset($filters['status'])
             || isset($filters['directorate_id'])
@@ -419,8 +401,6 @@ class StatisticsService
             || isset($filters['training_institute_id'])
             || isset($filters['zone_id'])
             || isset($filters['zone'])
-            || isset($filters['present_command'])
-            || isset($filters['initial_command'])
             || isset($filters['present_rank'])
             || isset($filters['initial_rank'])
             || isset($filters['prison'])
@@ -501,10 +481,10 @@ class StatisticsService
         return ucwords(strtolower($normalized));
     }
 
-    private function getAssignedStateDistribution(array $filters, int $total): array
+    private function getPostingStateDistribution(array $filters, int $total): array
     {
         return $this->buildStaffQuery($filters)
-            ->leftJoin('states', 'staff.assigned_state', '=', 'states.id')
+            ->leftJoin('states', 'staff.posting_state_id', '=', 'states.id')
             ->selectRaw('states.state as label, COUNT(*) as count')
             ->groupBy('states.state')
             ->orderByDesc('count')
@@ -520,14 +500,13 @@ class StatisticsService
 
     private function getZoneDistribution(array $filters, int $total): array
     {
-        // Get zone from states table via assigned_state
-        // Zone is stored as a single letter in states.zone column
+        // Zone is stored on staff.zone_id (derived from the posting); zones.zone is a single letter
         return $this->buildStaffQuery($filters)
-            ->leftJoin('states', 'staff.assigned_state', '=', 'states.id')
-            ->selectRaw('states.zone as label, COUNT(*) as count')
-            ->whereNotNull('states.zone')
-            ->groupBy('states.zone')
-            ->orderBy('states.zone')
+            ->leftJoin('zones', 'staff.zone_id', '=', 'zones.id')
+            ->selectRaw('zones.zone as label, COUNT(*) as count')
+            ->whereNotNull('zones.zone')
+            ->groupBy('zones.zone')
+            ->orderBy('zones.zone')
             ->get()
             ->map(fn ($item) => [
                 'label' => $item->label ? 'Zone '.$item->label : 'Unassigned',
@@ -542,40 +521,6 @@ class StatisticsService
         return $this->buildStaffQuery($filters)
             ->leftJoin('rankings', 'staff.present_rank', '=', 'rankings.title')
             ->selectRaw('COALESCE(rankings.title, staff.present_rank) as label, COUNT(*) as count')
-            ->groupBy('label')
-            ->orderByDesc('count')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ?? 'Not Specified',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getInitialCommandDistribution(array $filters, int $total): array
-    {
-        return $this->buildStaffQuery($filters)
-            ->leftJoin('states as initial_states', 'staff.initial_command', '=', 'initial_states.id')
-            ->selectRaw('COALESCE(initial_states.state, "Unassigned") as label, COUNT(*) as count')
-            ->groupBy('label')
-            ->orderByDesc('count')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ?? 'Not Specified',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getPresentCommandDistribution(array $filters, int $total): array
-    {
-        return $this->buildStaffQuery($filters)
-            ->leftJoin('states as present_states', 'staff.present_command', '=', 'present_states.id')
-            ->selectRaw('COALESCE(present_states.state, "Unassigned") as label, COUNT(*) as count')
             ->groupBy('label')
             ->orderByDesc('count')
             ->orderByDesc('count')

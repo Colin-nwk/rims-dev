@@ -64,53 +64,58 @@ class StaffModelTest extends TestCase
         ]);
     }
 
-    public function test_creating_staff_with_command_creates_initial_career_history()
+    public function test_creating_staff_with_posting_records_initial_posting_history()
     {
         $state = \App\Models\State::factory()->create(['state' => 'Lagos State']);
 
-        $staff = Staff::factory()->create([
-            'present_command' => $state->id,
+        $staff = app(\App\Services\StaffService::class)->create([
+            'service_no' => 'SVC_POST_CREATE',
+            'surname' => 'Test',
+            'status' => 1,
+            'first_name' => 'Staff',
+            'posting_category' => 'state',
+            'posting_state_id' => $state->id,
+            'command_post_date' => '2022-01-10',
         ]);
 
-        // Check that an initial career history record was created with state name
-        $this->assertDatabaseHas('staff_careers', [
+        $this->assertSame('state', $staff->posting_category);
+        $this->assertDatabaseHas('staff_postings', [
             'service_no' => $staff->service_no,
-            'field_changed' => 'present_command',
-            'old_value' => null,
-            'new_value' => 'Lagos State',
-            'reason' => 'Initial command assignment',
+            'posting_category' => 'state',
+            'state_id' => $state->id,
+            'station_name' => 'Lagos State Command',
+            'status' => 'active',
+            'reason' => 'Initial posting',
         ]);
+        $this->assertDatabaseMissing('staff_careers', ['service_no' => $staff->service_no]);
     }
 
-    public function test_creating_staff_with_both_rank_and_command_creates_two_career_records()
+    public function test_creating_staff_with_rank_and_posting_creates_career_and_posting_history()
     {
         $rank = \App\Models\Ranking::factory()->create(['title' => 'Sergeant']);
-        $state = \App\Models\State::factory()->create(['state' => 'Abuja FCT']);
 
-        $staff = Staff::factory()->create([
+        $staff = app(\App\Services\StaffService::class)->create([
+            'service_no' => 'SVC_POST_RANK',
+            'surname' => 'Test',
+            'status' => 1,
+            'first_name' => 'Staff',
             'present_rank' => $rank->id,
-            'present_command' => $state->id,
+            'posting_category' => 'headquarters',
+            'command_post_date' => '2022-01-10',
         ]);
 
-        // Check that two initial career history records were created
         $this->assertDatabaseHas('staff_careers', [
             'service_no' => $staff->service_no,
             'field_changed' => 'present_rank',
-            'old_value' => null,
             'new_value' => 'Sergeant',
-            'reason' => 'Initial rank assignment',
         ]);
-
-        $this->assertDatabaseHas('staff_careers', [
+        $this->assertEquals(1, \App\Models\StaffCareer::where('service_no', $staff->service_no)->count());
+        $this->assertDatabaseHas('staff_postings', [
             'service_no' => $staff->service_no,
-            'field_changed' => 'present_command',
-            'old_value' => null,
-            'new_value' => 'Abuja FCT',
-            'reason' => 'Initial command assignment',
+            'posting_category' => 'headquarters',
+            'station_name' => 'National Headquarters',
+            'status' => 'active',
         ]);
-
-        // Verify exactly 2 records were created
-        $this->assertEquals(2, \App\Models\StaffCareer::where('service_no', $staff->service_no)->count());
     }
 
     public function test_updating_hook_creates_career_history()
@@ -137,45 +142,43 @@ class StaffModelTest extends TestCase
         ]);
     }
 
-    public function test_updating_both_rank_and_command_creates_two_career_records()
+    public function test_updating_rank_and_posting_records_career_and_posting_movement()
     {
         $rank1 = \App\Models\Ranking::factory()->create(['title' => 'Corporal']);
         $rank2 = \App\Models\Ranking::factory()->create(['title' => 'Sergeant']);
         $state1 = \App\Models\State::factory()->create(['state' => 'Lagos State']);
         $state2 = \App\Models\State::factory()->create(['state' => 'Kano State']);
+        $service = app(\App\Services\StaffService::class);
 
-        $staff = Staff::factory()->create([
+        $staff = $service->create([
+            'service_no' => 'SVC_POST_UPDATE',
+            'surname' => 'Test',
+            'status' => 1,
+            'first_name' => 'Staff',
             'present_rank' => $rank1->id,
-            'present_command' => $state1->id,
+            'posting_category' => 'state',
+            'posting_state_id' => $state1->id,
+            'command_post_date' => '2020-01-01',
         ]);
-
-        // Clear initial creation records
         \App\Models\StaffCareer::where('service_no', $staff->service_no)->delete();
 
-        // Update both rank and command
-        $staff->update([
+        $service->update($staff->id, [
             'present_rank' => $rank2->id,
-            'present_command' => $state2->id,
+            'posting_category' => 'state',
+            'posting_state_id' => $state2->id,
+            'command_post_date' => '2024-03-01',
         ]);
 
-        // Check that two career history records were created
         $this->assertDatabaseHas('staff_careers', [
             'service_no' => $staff->service_no,
             'field_changed' => 'present_rank',
             'old_value' => 'Corporal',
             'new_value' => 'Sergeant',
-            'reason' => 'Rank update',
         ]);
+        $this->assertEquals(1, \App\Models\StaffCareer::where('service_no', $staff->service_no)->count());
 
-        $this->assertDatabaseHas('staff_careers', [
-            'service_no' => $staff->service_no,
-            'field_changed' => 'present_command',
-            'old_value' => 'Lagos State',
-            'new_value' => 'Kano State',
-            'reason' => 'Command update',
-        ]);
-
-        // Verify exactly 2 records exist (after clearing initial records)
-        $this->assertEquals(2, \App\Models\StaffCareer::where('service_no', $staff->service_no)->count());
+        $this->assertTrue(\App\Models\StaffPosting::query()->where('service_no', $staff->service_no)->where('state_id', $state1->id)->where('status', 'completed')->whereDate('end_date', '2024-03-01')->exists());
+        $this->assertTrue(\App\Models\StaffPosting::query()->where('service_no', $staff->service_no)->where('state_id', $state2->id)->where('status', 'active')->whereDate('start_date', '2024-03-01')->exists());
+        $this->assertSame($state2->id, (int) $staff->fresh()->posting_state_id);
     }
 }

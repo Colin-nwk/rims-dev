@@ -17,18 +17,17 @@ class StatisticsController extends Controller
     /**
      * Get all statistics with optional filters.
      *
-     * Query params: state_of_origin, assigned_state, sex, present_rank, initial_rank, present_command, initial_command, level, department, status, directorate_id, staff_status_id, work_distribution_id, training_institute_id, prison, lga, zone_id, zone, age_range, year_from, year_to, marital_status
+     * Query params: state_of_origin, posting_state_id (legacy: assigned_state), sex, present_rank, initial_rank, level, department, status, directorate_id, staff_status_id, work_distribution_id, training_institute_id, prison, lga, zone_id, zone, age_range, year_from, year_to, marital_status
      */
     public function index(Request $request): JsonResponse
     {
         $filters = $request->only([
             'state_of_origin',
+            'posting_state_id',
             'assigned_state',
             'sex',
             'present_rank',
             'initial_rank',
-            'present_command',
-            'initial_command',
             'level',
             'department',
             'status',
@@ -72,11 +71,11 @@ class StatisticsController extends Controller
         return $this->successResponse($this->statisticsService->getStateOfOriginStats($filters));
     }
 
-    public function assignedState(Request $request): JsonResponse
+    public function postingState(Request $request): JsonResponse
     {
         $filters = $this->extractFilters($request);
 
-        return $this->successResponse($this->statisticsService->getAssignedStateStats($filters));
+        return $this->successResponse($this->statisticsService->getPostingStateStats($filters));
     }
 
     public function zone(Request $request): JsonResponse
@@ -98,20 +97,6 @@ class StatisticsController extends Controller
         $filters = $this->extractFilters($request);
 
         return $this->successResponse($this->statisticsService->getInitialRankStats($filters));
-    }
-
-    public function initialCommand(Request $request): JsonResponse
-    {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getInitialCommandStats($filters));
-    }
-
-    public function presentCommand(Request $request): JsonResponse
-    {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getPresentCommandStats($filters));
     }
 
     public function level(Request $request): JsonResponse
@@ -207,12 +192,11 @@ class StatisticsController extends Controller
     {
         return array_filter($request->only([
             'state_of_origin',
+            'posting_state_id',
             'assigned_state',
             'sex',
             'present_rank',
             'initial_rank',
-            'present_command',
-            'initial_command',
             'level',
             'department',
             'status',
@@ -230,5 +214,4 @@ class StatisticsController extends Controller
             'marital_status',
         ]));
     }
-
 }
