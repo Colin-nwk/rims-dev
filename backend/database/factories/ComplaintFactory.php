@@ -18,7 +18,7 @@ class ComplaintFactory extends Factory
     {
         return [
             'subject' => $this->faker->sentence(6),
-            'category' => $this->faker->randomElement(['Payroll', 'Leave', 'Workplace', 'IT', 'Other']),
+            'category' => $this->faker->randomElement(['Payroll', 'Leave', 'Workplace', 'IT', 'Profile Update', 'Other']),
             'priority' => $this->faker->randomElement(['low', 'medium', 'high', 'critical']),
             'status' => 'open',
             'created_by' => \App\Models\Staff::factory(),

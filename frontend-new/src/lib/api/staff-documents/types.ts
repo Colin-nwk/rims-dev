@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { PaginatedResponse } from "../types";
 
 const staffDocumentTypes = [
   "birth_certificate",
@@ -15,16 +16,19 @@ const staffDocumentTypes = [
 export type StaffDocumentStatus = "pending" | "verified" | "rejected";
 export type StaffDocumentType = (typeof staffDocumentTypes)[number];
 
+/** Slim staff object the list endpoint attaches to each row. */
 export interface StaffDocumentStaff {
+  id?: number;
   service_no: string;
   surname: string;
   first_name: string;
   other_names: string | null;
   photo: string | null;
   present_rank: number | string | null;
-  initial_rank: number | string | null;
   present_rank_name: string | null;
-  initial_rank_name: string | null;
+  updated_at?: string | null;
+  initial_rank?: number | string | null;
+  initial_rank_name?: string | null;
 }
 
 export interface StaffDocumentVerifier {
@@ -65,6 +69,47 @@ export interface StaffDocumentFilters {
   search?: string;
   expires_at_from?: string;
   expires_at_to?: string;
+  /** Location filters apply to the staff member's current posting (same keys as the staff directory). */
+  posting_category?: string;
+  zone_id?: number;
+  posting_state_id?: number;
+  prison?: number;
+  training_institute_id?: number;
+}
+
+/** Tab counts for the current filters (ignores verification_status). */
+export interface StaffDocumentStatusCounts {
+  pending: number;
+  verified: number;
+  rejected: number;
+  all: number;
+}
+
+/** List page; `status_counts` is present when requested with `with_counts: 1`. */
+export type StaffDocumentListResponse = PaginatedResponse<StaffDocument> & {
+  status_counts?: StaffDocumentStatusCounts;
+};
+
+export interface StaffDocumentListOptions {
+  page?: number;
+  per_page?: number;
+  /** 1 to include `status_counts` in the response. */
+  with_counts?: 0 | 1;
+}
+
+/** Called with 0-100 while a file uploads, or null when the size is unknown. */
+export type UploadProgressCallback = (percent: number | null) => void;
+
+export interface BulkStaffDocumentError {
+  /** Position of the failed document in the submitted `documents` array. */
+  index: number;
+  document_name: string;
+  error: string;
+}
+
+export interface BulkStaffDocumentResult {
+  created: unknown[];
+  errors: BulkStaffDocumentError[];
 }
 
 export interface CreateStaffDocumentDTO {
@@ -234,6 +279,40 @@ function optionalString() {
   return z.union([z.string(), z.literal(""), z.undefined()]).optional();
 }
 
+/** Today's date as YYYY-MM-DD in the user's time zone. */
+function localToday(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+const EXPIRY_IN_FUTURE_MESSAGE = "Expiry date must be in the future";
+
+/** Optional YYYY-MM-DD that, when set, must be after today (the backend's `after:today`). */
+function futureDateString(allowedUnchanged?: string) {
+  return optionalString().refine(
+    (value) =>
+      !value ||
+      (allowedUnchanged !== undefined && value === allowedUnchanged) ||
+      value > localToday(),
+    EXPIRY_IN_FUTURE_MESSAGE,
+  );
+}
+
+const documentNameSchema = requiredString("Document name").max(
+  255,
+  "Document name must not exceed 255 characters",
+);
+
+const notesSchema = z
+  .union([
+    z.string().max(1000, "Notes must not exceed 1000 characters"),
+    z.literal(""),
+    z.undefined(),
+  ])
+  .optional();
+
 function createFileValidation(maxSizeMb: number) {
   const maxSize = maxSizeMb * 1024 * 1024;
   return z
@@ -259,20 +338,28 @@ export const createStaffDocumentSchema = z.object({
   document_type: z.enum(staffDocumentTypes, {
     message: "Document type is required",
   }),
-  document_name: requiredString("Document name"),
+  document_name: documentNameSchema,
   file: createFileSchema,
-  notes: optionalString(),
-  expires_at: optionalString(),
+  notes: notesSchema,
+  expires_at: futureDateString(),
 });
 
-export const updateStaffDocumentSchema = z.object({
-  service_no: optionalString(),
-  document_type: z.enum(staffDocumentTypes).optional(),
-  document_name: optionalString(),
-  file: updateFileSchema,
-  notes: optionalString(),
-  expires_at: optionalString(),
-});
+/**
+ * Edit schema. `initialExpiresAt` is the saved expiry date: an already-expired
+ * document can still be edited as long as that date is left unchanged.
+ */
+export function getUpdateStaffDocumentSchema(initialExpiresAt?: string) {
+  return z.object({
+    service_no: optionalString(),
+    document_type: z.enum(staffDocumentTypes).optional(),
+    document_name: documentNameSchema.optional(),
+    file: updateFileSchema,
+    notes: notesSchema,
+    expires_at: futureDateString(initialExpiresAt || undefined),
+  });
+}
+
+export const updateStaffDocumentSchema = getUpdateStaffDocumentSchema();
 
 export const bulkStaffDocumentSchema = z.object({
   service_no: requiredString("Service number"),
@@ -282,10 +369,10 @@ export const bulkStaffDocumentSchema = z.object({
         document_type: z.enum(staffDocumentTypes, {
           message: "Document type is required",
         }),
-        document_name: requiredString("Document name"),
+        document_name: documentNameSchema,
         file: createFileSchema,
-        notes: optionalString(),
-        expires_at: optionalString(),
+        notes: notesSchema,
+        expires_at: futureDateString(),
       }),
     )
     .min(1, "At least one document is required")

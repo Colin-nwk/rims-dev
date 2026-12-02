@@ -177,20 +177,26 @@ export const UserViewModal: React.FC<UserViewModalProps> = ({
         </div>
 
         {/* Actions */}
-        <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 pt-4 border-t border-slate-100">
-          <Button
-            variant="outline"
-            onClick={() => onManageRoles?.(user)}
-            className="w-full sm:w-auto"
-          >
-            <UserCog className="w-4 h-4 mr-2" />
-            Manage Roles
-          </Button>
-          <Button onClick={() => onEdit?.(user)} className="w-full sm:w-auto">
-            <Edit className="w-4 h-4 mr-2" />
-            Edit User
-          </Button>
-        </div>
+        {onManageRoles || onEdit ? (
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 pt-4 border-t border-slate-100">
+            {onManageRoles ? (
+              <Button
+                variant="outline"
+                onClick={() => onManageRoles(user)}
+                className="w-full sm:w-auto"
+              >
+                <UserCog className="w-4 h-4 mr-2" />
+                Manage Roles
+              </Button>
+            ) : null}
+            {onEdit ? (
+              <Button onClick={() => onEdit(user)} className="w-full sm:w-auto">
+                <Edit className="w-4 h-4 mr-2" />
+                Edit User
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </Modal>
   );

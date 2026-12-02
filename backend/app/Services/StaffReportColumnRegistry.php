@@ -23,7 +23,7 @@ class StaffReportColumnRegistry
             'department' => ['label' => 'Department', 'category' => 'Organization', 'default' => true],
             'directorate' => ['label' => 'Directorate', 'category' => 'Organization', 'default' => true],
             'work_distribution' => ['label' => 'Work Distribution', 'category' => 'Organization', 'default' => false],
-            'prison' => ['label' => 'Custodial Centre', 'category' => 'Location', 'default' => true],
+            'prison' => ['label' => 'Custodial Center', 'category' => 'Location', 'default' => true],
             'station' => ['label' => 'Station', 'category' => 'Location', 'default' => false],
             'appointment_date' => ['label' => 'First Appointment', 'category' => 'Employment', 'default' => true],
             'last_login' => ['label' => 'Last Login', 'category' => 'Account', 'default' => false],

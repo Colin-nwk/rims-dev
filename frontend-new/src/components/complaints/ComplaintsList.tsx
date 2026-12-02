@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import {
   MessageSquare,
   Plus,
@@ -11,11 +11,14 @@ import {
   FilterX,
   ChevronLeft,
   ChevronRight,
+  Search,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ListErrorState } from "@/components/ui/ListErrorState";
 import {
-  type Complaint,
+  type ComplaintSummary,
   type ComplaintStatus,
+  type ComplaintStatusCounts,
   type ComplaintPriority,
   getComplaintPriorityColor,
   getComplaintStatusColor,
@@ -23,13 +26,17 @@ import {
 } from "@/lib/api/complaints";
 import { useIsAdmin } from "@/hooks/useAuth";
 
-// Date filter options
+// Date filter options (applied on the server, across all pages)
 export type DateFilter = "all" | "today" | "week" | "month";
 
 interface ComplaintsListProps {
-  complaints: Complaint[];
+  complaints: ComplaintSummary[];
+  /** Tickets per status for the current filters, across all pages. */
+  statusCounts?: ComplaintStatusCounts;
   selectedId: number | null;
   onSelect: (id: number) => void;
+  /** Called when the pointer rests on a row, to load the ticket ahead of the click. */
+  onPreview?: (id: number) => void;
   onNewTicket: () => void;
   statusFilter: "all" | ComplaintStatus;
   onFilterChange: (filter: "all" | ComplaintStatus) => void;
@@ -37,7 +44,13 @@ interface ComplaintsListProps {
   onPriorityFilterChange: (filter: "all" | ComplaintPriority) => void;
   dateFilter: DateFilter;
   onDateFilterChange: (filter: DateFilter) => void;
+  searchValue: string;
+  onSearchChange: (value: string) => void;
   isLoading?: boolean;
+  /** A refresh is running behind the rows already on screen. */
+  isRefreshing?: boolean;
+  error?: unknown;
+  onRetry?: () => void;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
   // Pagination props
@@ -45,14 +58,6 @@ interface ComplaintsListProps {
   totalPages: number;
   totalItems: number;
   onPageChange: (page: number) => void;
-}
-
-interface StatusCount {
-  all: number;
-  open: number;
-  "in-progress": number;
-  escalated: number;
-  resolved: number;
 }
 
 const STATUS_FILTERS = [
@@ -78,35 +83,12 @@ const PRIORITY_FILTERS = [
   { key: "low", label: "Low" },
 ] as const;
 
-// Helper to check if date is within range
-function isWithinDateRange(dateStr: string, range: DateFilter): boolean {
-  if (range === "all") return true;
-
-  const date = new Date(dateStr);
-  const now = new Date();
-  const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-  switch (range) {
-    case "today":
-      return date >= startOfDay;
-    case "week": {
-      const startOfWeek = new Date(startOfDay);
-      startOfWeek.setDate(startOfWeek.getDate() - startOfWeek.getDay());
-      return date >= startOfWeek;
-    }
-    case "month": {
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-      return date >= startOfMonth;
-    }
-    default:
-      return true;
-  }
-}
-
 export const ComplaintsList: React.FC<ComplaintsListProps> = ({
   complaints,
+  statusCounts,
   selectedId,
   onSelect,
+  onPreview,
   onNewTicket,
   statusFilter,
   onFilterChange,
@@ -114,7 +96,12 @@ export const ComplaintsList: React.FC<ComplaintsListProps> = ({
   onPriorityFilterChange,
   dateFilter,
   onDateFilterChange,
+  searchValue,
+  onSearchChange,
   isLoading = false,
+  isRefreshing = false,
+  error,
+  onRetry,
   isCollapsed = false,
   onToggleCollapse,
   currentPage,
@@ -123,44 +110,22 @@ export const ComplaintsList: React.FC<ComplaintsListProps> = ({
   onPageChange,
 }) => {
   const [showFilters, setShowFilters] = useState(false);
-
-  // Calculate status counts (from all complaints, not filtered)
-  const statusCounts = useMemo<StatusCount>(() => {
-    const counts: StatusCount = {
-      all: complaints.length,
-      open: 0,
-      "in-progress": 0,
-      escalated: 0,
-      resolved: 0,
-    };
-
-    complaints.forEach((c) => {
-      if (c.status in counts) {
-        counts[c.status as keyof Omit<StatusCount, "all">]++;
-      }
-    });
-
-    return counts;
-  }, [complaints]);
-
-  // Filter complaints - only date filter is client-side (status/priority are server-side)
-  const filteredComplaints = useMemo(() => {
-    return complaints.filter((c) => {
-      // Date filter (client-side only)
-      if (!isWithinDateRange(c.created_at, dateFilter)) return false;
-      return true;
-    });
-  }, [complaints, dateFilter]);
+  const isAdmin = useIsAdmin();
 
   // Count active filters (excluding "all")
   const activeFilterCount =
     (priorityFilter !== "all" ? 1 : 0) + (dateFilter !== "all" ? 1 : 0);
+  const hasAnyFilter =
+    statusFilter !== "all" || activeFilterCount > 0 || searchValue.trim() !== "";
 
   // Clear all extra filters
   const clearFilters = () => {
     onPriorityFilterChange("all");
     onDateFilterChange("all");
   };
+
+  // Nothing to show yet and the first request failed: show the error instead of "No tickets"
+  const showError = !!error && complaints.length === 0 && !isLoading;
 
   return (
     <div className="flex flex-col h-full">
@@ -208,7 +173,7 @@ export const ComplaintsList: React.FC<ComplaintsListProps> = ({
                 </span>
               )}
             </Button>
-            {useIsAdmin() ? null : (
+            {isAdmin ? null : (
               <Button size="sm" onClick={onNewTicket}>
                 <Plus className="w-4 h-4 mr-1" />
                 New
@@ -217,10 +182,23 @@ export const ComplaintsList: React.FC<ComplaintsListProps> = ({
           </div>
         </div>
 
+        {/* Search */}
+        <div className="relative mb-3">
+          <Search className="absolute w-4 h-4 -translate-y-1/2 left-3 top-1/2 text-slate-400" />
+          <input
+            type="search"
+            aria-label="Search tickets by subject"
+            placeholder="Search by subject…"
+            value={searchValue}
+            onChange={(event) => onSearchChange(event.target.value)}
+            className="w-full py-2 pl-9 pr-3 text-sm transition-colors border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500"
+          />
+        </div>
+
         {/* Status Filter Tabs */}
         <div className="flex gap-1.5 overflow-x-auto pb-3 scrollbar-hide">
           {STATUS_FILTERS.map((filter) => {
-            const count = statusCounts[filter.key as keyof StatusCount];
+            const count = statusCounts?.[filter.key] ?? 0;
             const isActive = statusFilter === filter.key;
             const isEscalated = filter.key === "escalated";
 
@@ -241,7 +219,7 @@ export const ComplaintsList: React.FC<ComplaintsListProps> = ({
                 {filter.label}
                 {count > 0 && (
                   <span
-                    className={`min-w-4.5 h-4.5 flex items-center justify-center rounded-full text-[10px] font-bold ${
+                    className={`min-w-4.5 h-4.5 px-1 flex items-center justify-center rounded-full text-[10px] font-bold ${
                       isActive
                         ? "bg-white/20 text-white"
                         : isEscalated
@@ -323,27 +301,51 @@ export const ComplaintsList: React.FC<ComplaintsListProps> = ({
       </div>
 
       {/* Tickets List */}
-      <div className="flex-1 overflow-y-auto">
+      <div
+        className={`flex-1 overflow-y-auto transition-opacity ${
+          isRefreshing ? "opacity-60" : ""
+        }`}
+        aria-busy={isRefreshing}
+      >
         {isLoading ? (
           <div className="flex flex-col items-center justify-center py-12 text-slate-400">
             <Loader2 className="w-8 h-8 animate-spin mb-2" />
             <p className="text-sm">Loading tickets...</p>
           </div>
-        ) : filteredComplaints.length === 0 ? (
+        ) : showError ? (
+          <div className="p-4">
+            <ListErrorState
+              error={error}
+              onRetry={() => onRetry?.()}
+              isRetrying={isRefreshing}
+              subject="tickets"
+            />
+          </div>
+        ) : complaints.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 text-slate-400">
             <MessageSquare className="w-10 h-10 mb-3 opacity-30" />
             <p className="text-sm font-medium">No tickets found</p>
             <p className="text-xs mt-1">
-              {statusFilter !== "all"
-                ? "Try changing the filter"
+              {hasAnyFilter
+                ? "Try changing the filter or search"
                 : "Create a new ticket to get started"}
             </p>
           </div>
         ) : (
-          filteredComplaints.map((ticket) => (
+          complaints.map((ticket) => (
             <div
               key={ticket.id}
+              role="button"
+              tabIndex={0}
               onClick={() => onSelect(ticket.id)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  onSelect(ticket.id);
+                }
+              }}
+              onMouseEnter={() => onPreview?.(ticket.id)}
+              onFocus={() => onPreview?.(ticket.id)}
               className={`p-4 border-b border-slate-100 cursor-pointer transition-all hover:bg-slate-50 ${
                 selectedId === ticket.id
                   ? "bg-ncos-green-50 border-l-4 border-l-ncos-green-600!"
@@ -365,12 +367,23 @@ export const ComplaintsList: React.FC<ComplaintsListProps> = ({
               </div>
 
               {/* Subject */}
-              <h4
-                className="font-medium text-ncos-green-900 truncate mb-1.5 text-sm"
-                title={ticket.subject}
-              >
-                {ticket.subject}
-              </h4>
+              <div className="flex items-center gap-2 mb-1.5">
+                {ticket.is_unread && (
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0 bg-ncos-green-600"
+                    title="Unread messages"
+                    aria-label="Unread messages"
+                  />
+                )}
+                <h4
+                  className={`truncate text-sm text-ncos-green-900 ${
+                    ticket.is_unread ? "font-bold" : "font-medium"
+                  }`}
+                  title={ticket.subject}
+                >
+                  {ticket.subject}
+                </h4>
+              </div>
 
               {/* Creator & Status */}
               <div className="flex items-center justify-between">

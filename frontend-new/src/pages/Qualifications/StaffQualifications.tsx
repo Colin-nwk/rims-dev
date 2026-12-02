@@ -4,9 +4,9 @@ import {
   GraduationCap,
   Plus,
   RefreshCw,
-  Trash2,
 } from "lucide-react";
 import { useState } from "react";
+import type { SortingState } from "@tanstack/react-table";
 import { toast } from "react-toastify";
 
 import {
@@ -17,6 +17,10 @@ import {
 } from "@/components/qualifications";
 import { Button } from "@/components/ui/button";
 import { Pagination } from "@/components/ui/pagination";
+import { ListErrorState } from "@/components/ui/ListErrorState";
+import { formatNumberWithCommas } from "@/lib/utils";
+import { getErrorMessage } from "@/lib/api/errors";
+import type { QualificationSubmitHandler } from "@/components/qualifications/qualificationForm";
 import { useAuth } from "@/hooks/useAuthContext";
 import { isStaffUser } from "@/lib/api/auth/types";
 
@@ -24,6 +28,7 @@ import {
   type CreateStaffEducationFormData,
   type StaffEducation,
   type UpdateStaffEducationFormData,
+  STAFF_EDUCATION_SORTABLE,
   useCreateStaffEducation,
   useDeleteStaffEducation,
   useStaffEducation,
@@ -39,7 +44,7 @@ const StaffQualifications = () => {
   // State management
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10);
-  const [selectedRows, setSelectedRows] = useState<number[]>([]);
+  const [sorting, setSorting] = useState<SortingState>([]);
 
   // Modal states
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -50,13 +55,24 @@ const StaffQualifications = () => {
   const [isEditMode, setIsEditMode] = useState(false);
 
   // API hooks - auto-filter by user's service_no
-  const { data, isLoading, isFetching, refetch } = useStaffEducation(
-    {
-      page,
-      per_page: perPage,
-    },
-    { service_no: serviceNo },
-  );
+  // sort_by/sort_direction for the API, from the table's sort state (allowed columns only)
+  const sort = sorting[0];
+  const sortParams =
+    sort && (STAFF_EDUCATION_SORTABLE as readonly string[]).includes(sort.id)
+      ? {
+          sort_by: sort.id,
+          sort_direction: (sort.desc ? "desc" : "asc") as "asc" | "desc",
+        }
+      : {};
+
+  const { data, isLoading, isFetching, isError, error, refetch } =
+    useStaffEducation(
+      {
+        page,
+        per_page: perPage,
+      },
+      { service_no: serviceNo, ...sortParams },
+    );
 
   const createEducation = useCreateStaffEducation();
   const updateEducation = useUpdateStaffEducation();
@@ -65,6 +81,14 @@ const StaffQualifications = () => {
   // Page handlers
   const handlePageChange = (newPage: number) => {
     setPage(newPage);
+  };
+
+  // Sorting is done by the server, so a new sort starts again at page 1
+  const handleSortingChange = (
+    updater: SortingState | ((old: SortingState) => SortingState),
+  ) => {
+    setSorting((old) => (typeof updater === "function" ? updater(old) : updater));
+    setPage(1);
   };
 
   // Create handler
@@ -93,46 +117,30 @@ const StaffQualifications = () => {
     setIsDeleteModalOpen(true);
   };
 
-  // Form submission handler
-  const handleFormSubmit = (
-    formData: CreateStaffEducationFormData | UpdateStaffEducationFormData,
-    educationId?: number,
+  // Form submission handler. Returns the mutation promise so the form can show
+  // server errors (and stay open) when it rejects.
+  const handleFormSubmit: QualificationSubmitHandler = async (
+    formData,
+    educationId,
+    onUploadProgress,
   ) => {
-    // Use the passed educationId to determine update vs create
     if (educationId) {
-      updateEducation.mutate(
-        {
-          id: educationId,
-          data: formData as UpdateStaffEducationFormData,
-        },
-        {
-          onSuccess: () => {
-            toast.success("Qualification update submitted for approval");
-            setIsFormModalOpen(false);
-            setSelectedEducation(null);
-            setIsEditMode(false);
-            refetch();
-          },
-          onError: (error) => {
-            toast.error(
-              error?.message || "Failed to submit qualification update",
-            );
-          },
-        },
-      );
-    } else {
-      createEducation.mutate(formData as CreateStaffEducationFormData, {
-        onSuccess: () => {
-          toast.success("Qualification submitted for approval");
-          setIsFormModalOpen(false);
-          setSelectedEducation(null);
-          refetch();
-        },
-        onError: (error) => {
-          toast.error(error?.message || "Failed to submit qualification");
-        },
+      await updateEducation.mutateAsync({
+        id: educationId,
+        data: formData as UpdateStaffEducationFormData,
+        onUploadProgress,
       });
+      toast.success("Qualification update submitted for approval");
+    } else {
+      await createEducation.mutateAsync({
+        data: formData as CreateStaffEducationFormData,
+        onUploadProgress,
+      });
+      toast.success("Qualification submitted for approval");
     }
+    setIsFormModalOpen(false);
+    setSelectedEducation(null);
+    setIsEditMode(false);
   };
 
   // Confirm delete
@@ -144,23 +152,15 @@ const StaffQualifications = () => {
         toast.success("Qualification deleted successfully");
         setIsDeleteModalOpen(false);
         setSelectedEducation(null);
-        refetch();
+        // Deleting the last row of a page would leave an empty page: step back one
+        if (qualificationsData.length === 1 && page > 1) {
+          setPage((p) => p - 1);
+        }
       },
       onError: (error) => {
-        toast.error(error?.message || "Failed to delete qualification");
+        toast.error(getErrorMessage(error, "Failed to delete qualification"));
       },
     });
-  };
-
-  // Bulk delete handler
-  const handleBulkDelete = () => {
-    if (selectedRows.length === 0) {
-      toast.warning("Please select qualifications to delete");
-      return;
-    }
-    toast.info(
-      `Bulk delete for ${selectedRows.length} qualifications is not yet implemented`,
-    );
   };
 
   // Modal close handlers
@@ -184,11 +184,12 @@ const StaffQualifications = () => {
   const qualificationsData = data?.data || [];
   const totalPages = data?.last_page || 1;
   const currentPage = data?.current_page || 1;
-  const total = data?.total || 0;
 
-  // Certificate stats from backend (for all records, not just current page)
-  const withCertificate = data?.stats?.with_certificate || 0;
-  const withoutCertificate = data?.stats?.without_certificate || 0;
+  // Certificate stats from backend (for all records, not just current page).
+  // A dash while there is no data (loading or failed) rather than a misleading 0.
+  const statValue = (value: number | undefined) =>
+    data ? formatNumberWithCommas(value ?? 0) : "—";
+  const showError = isError && !data;
 
   // Show loading or error state if no user
   if (!staffUser) {
@@ -243,7 +244,9 @@ const StaffQualifications = () => {
                 <GraduationCap className="w-5 h-5 text-slate-600" />
               </div>
               <div>
-                <p className="text-2xl font-bold text-slate-900">{total}</p>
+                <p className="text-2xl font-bold text-slate-900">
+                  {statValue(data?.total)}
+                </p>
                 <p className="text-xs text-slate-500">Total Records</p>
               </div>
             </div>
@@ -253,7 +256,7 @@ const StaffQualifications = () => {
               </div>
               <div>
                 <p className="text-2xl font-bold text-emerald-600">
-                  {withCertificate}
+                  {statValue(data?.stats?.with_certificate)}
                 </p>
                 <p className="text-xs text-slate-500">With Certificate</p>
               </div>
@@ -264,80 +267,80 @@ const StaffQualifications = () => {
               </div>
               <div>
                 <p className="text-2xl font-bold text-amber-600">
-                  {withoutCertificate}
+                  {statValue(data?.stats?.without_certificate)}
                 </p>
                 <p className="text-xs text-slate-500">No Certificate</p>
               </div>
             </div>
           </div>
 
-          {/* Per page selector */}
-          <div className="flex items-center justify-end gap-2">
-            <label htmlFor="perPage" className="text-sm text-slate-600">
-              Show:
-            </label>
-            <select
-              id="perPage"
-              value={perPage}
-              onChange={(e) => {
-                setPerPage(Number(e.target.value));
-                setPage(1);
-              }}
-              className="bg-white px-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors"
-            >
-              <option value="5">5</option>
-              <option value="10">10</option>
-              <option value="25">25</option>
-              <option value="50">50</option>
-              <option value="100">100</option>
-            </select>
-            <span className="text-sm text-slate-600">per page</span>
+          {/* Stats bar */}
+          <div className="flex items-center justify-between gap-4 text-sm text-slate-600">
+            <div className="flex items-center gap-4">
+              <div>
+                Total:{" "}
+                <span className="font-semibold text-slate-900">
+                  {statValue(data?.total)}
+                </span>
+              </div>
+            </div>
+
+            {/* Per page selector */}
+            <div className="flex items-center gap-2">
+              <label htmlFor="perPage" className="text-sm text-slate-600">
+                Show:
+              </label>
+              <select
+                id="perPage"
+                value={perPage}
+                onChange={(e) => {
+                  setPerPage(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="bg-white px-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors"
+              >
+                <option value="5">5</option>
+                <option value="10">10</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+              <span className="text-sm text-slate-600">per page</span>
+            </div>
           </div>
         </div>
 
-        {/* Bulk actions bar */}
-        {selectedRows.length > 0 && (
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 mb-4 border rounded-xl bg-ncos-green-50 border-ncos-green-200">
-            <span className="text-sm font-medium text-ncos-green-900">
-              {selectedRows.length} qualification(s) selected
-            </span>
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setSelectedRows([])}
-                className="flex-1 sm:flex-none"
-              >
-                Clear Selection
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={handleBulkDelete}
-                className="flex-1 sm:flex-none"
-              >
-                <Trash2 className="w-4 h-4 mr-1" />
-                Delete Selected
-              </Button>
-            </div>
+        {/* Table (dimmed while a new page/sort loads) */}
+        {showError ? (
+          <div className="mb-4">
+            <ListErrorState
+              error={error}
+              onRetry={() => refetch()}
+              isRetrying={isFetching}
+              subject="qualifications"
+            />
+          </div>
+        ) : (
+          <div
+            className={`mb-4 transition-opacity ${
+              isFetching && !isLoading ? "opacity-60" : ""
+            }`}
+            aria-busy={isFetching}
+          >
+            <StaffQualificationsTable
+              data={qualificationsData}
+              isLoading={isLoading}
+              onView={handleView}
+              onEdit={handleEdit}
+              onDelete={handleDelete}
+              sorting={sorting}
+              onSortingChange={handleSortingChange}
+            />
           </div>
         )}
 
-        {/* Table */}
-        <div className="mb-4">
-          <StaffQualificationsTable
-            data={qualificationsData}
-            isLoading={isLoading}
-            onView={handleView}
-            onEdit={handleEdit}
-            onDelete={handleDelete}
-            selectedRows={selectedRows}
-            onSelectRows={setSelectedRows}
-          />
-        </div>
-
-        {/* Pagination */}
-        {!isLoading && totalPages > 1 && (
+        {/* Pagination (stays visible while the next page loads) */}
+        {!showError && data && totalPages > 1 && (
           <Pagination
             currentPage={currentPage}
             totalPages={totalPages}

@@ -2,7 +2,10 @@
 
 namespace App\Http\Requests;
 
+use App\Models\StaffEducation;
+use App\Support\DateOrder;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
 
 class UpdateStaffEducationRequest extends FormRequest
 {
@@ -26,7 +29,7 @@ class UpdateStaffEducationRequest extends FormRequest
             'institution' => ['sometimes', 'string', 'max:255'],
             'course' => ['nullable', 'string', 'max:255'],
             'type' => ['sometimes', 'string', 'max:255'],
-            'start_date' => ['sometimes', 'date'],
+            'start_date' => ['sometimes', 'date', 'before_or_equal:today'],
             'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
             'url' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:5120'], // 5MB max
         ];
@@ -44,6 +47,20 @@ class UpdateStaffEducationRequest extends FormRequest
             'end_date.after_or_equal' => 'End date must be on or after the start date',
             'url.mimes' => 'Certificate must be a PDF, JPG, JPEG, or PNG file',
             'url.max' => 'Certificate file size must not exceed 5MB',
+            'start_date.before_or_equal' => 'Start date cannot be in the future',
         ];
+    }
+
+    /**
+     * Check the date pair against the stored record when only one date changes.
+     */
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $v): void {
+            $education = $this->route('staff_education');
+            if ($education instanceof StaffEducation) {
+                DateOrder::check($v, $this->all(), $education->start_date, $education->end_date);
+            }
+        });
     }
 }

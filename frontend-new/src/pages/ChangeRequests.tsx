@@ -82,22 +82,22 @@ const ChangeRequests = () => {
     { enabled: !!serviceNo },
   );
 
-  // Calculate stats from all data (need to fetch without status filter for accurate counts)
-  const { data: allData } = useChangeRequests(
-    { per_page: 1000 },
+  // Status counts come from the server (one slim row + counts) instead of downloading every request
+  const { data: countsData } = useChangeRequests(
+    { per_page: 1, summary: true, with_counts: true },
     { service_no: serviceNo || "" },
     { enabled: !!serviceNo },
   );
 
   const stats = useMemo(() => {
-    const requests = allData?.data || [];
+    const counts = countsData?.status_counts;
     return {
-      all: requests.length,
-      pending: requests.filter((r) => r.status === "PENDING").length,
-      approved: requests.filter((r) => r.status === "APPROVED").length,
-      rejected: requests.filter((r) => r.status === "REJECTED").length,
+      all: counts?.all ?? 0,
+      pending: counts?.PENDING ?? 0,
+      approved: counts?.APPROVED ?? 0,
+      rejected: counts?.REJECTED ?? 0,
     };
-  }, [allData?.data]);
+  }, [countsData?.status_counts]);
 
   // Client-side search filtering
   const filteredData = useMemo(() => {
@@ -352,7 +352,9 @@ const ChangeRequests = () => {
                               ? "bg-blue-100 text-blue-800"
                               : request.type === "UPDATE"
                                 ? "bg-purple-100 text-purple-800"
-                                : "bg-orange-100 text-orange-800"
+                                : request.type === "DELETE"
+                                  ? "bg-red-100 text-red-800"
+                                  : "bg-orange-100 text-orange-800"
                           }`}
                         >
                           {request.type}

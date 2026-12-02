@@ -43,6 +43,7 @@ class FilterTest extends TestCase
     {
         $admin = User::factory()->create(['name' => 'Admin User', 'email' => 'admin@test.com']);
         $this->actingAs($admin);
+        \Illuminate\Support\Facades\Gate::define('user.view', fn () => true);
 
         User::factory()->create(['name' => 'Bob User', 'email' => 'bob@test.com']);
         User::factory()->create(['name' => 'Charlie', 'email' => 'charlie@test.com']);

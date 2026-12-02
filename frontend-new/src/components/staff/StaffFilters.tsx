@@ -1,8 +1,12 @@
 import React from "react";
-import { Search, Filter, RotateCcw } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Filter } from "lucide-react";
+import { SearchField } from "@/components/ui/SearchField";
+import { FilterActions } from "@/components/ui/FilterActions";
+import { useDraftFilters } from "@/hooks/useDraftFilters";
 import { StaffFilters as IStaffFilters } from "@/lib/api/staff";
 import { useGenericData } from "@/lib/api/statistics";
+import { PostingFilterFields } from "@/components/staff/PostingFilterFields";
+import type { PostingFilterValue } from "@/lib/helpers/postingLocation";
 
 interface StaffFiltersProps {
   filters: IStaffFilters & { search?: string };
@@ -17,76 +21,42 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
 }) => {
   const { data: genericData, isLoading: isLoadingGeneric } = useGenericData();
 
+  // Edits stay in a draft until the user clicks Search
+  const { draft, setDraft, submit, hasPendingChanges } = useDraftFilters(
+    filters,
+    onFiltersChange,
+  );
+
   const handleSearchChange = (value: string) => {
-    onFiltersChange({ ...filters, search: value });
+    setDraft((prev) => ({ ...prev, search: value || undefined }));
   };
 
   const handleFilterChange = (
     key: keyof IStaffFilters,
     value: string | number,
   ) => {
-    onFiltersChange({ ...filters, [key]: value || undefined });
+    setDraft((prev) => ({ ...prev, [key]: value || undefined }));
   };
 
-  // Cascading filter handlers
-  const handleZoneChange = (value: string | number) => {
-    const zoneId = value ? Number(value) : undefined;
-    const newFilters = { ...filters, zone_id: zoneId };
-    // Reset state and prison if zone changes
-    if (filters.zone_id !== zoneId) {
-      newFilters.assigned_state = undefined;
-      newFilters.prison = undefined;
-    }
-    onFiltersChange(newFilters);
+  const postingValue: PostingFilterValue = {
+    posting_category: draft.posting_category,
+    zone_id: draft.zone_id,
+    posting_state_id: draft.posting_state_id,
+    prison: draft.prison,
+    training_institute_id: draft.training_institute_id,
   };
 
-  const handleStateChange = (value: string) => {
-    const parsed = value === "" ? undefined : Number(value);
-    const newFilters = { ...filters, assigned_state: parsed };
-    if (filters.assigned_state !== parsed) {
-      newFilters.prison = undefined;
-    }
-    onFiltersChange(newFilters);
+  const handlePostingChange = (next: PostingFilterValue) => {
+    setDraft((prev) => ({
+      ...prev,
+      posting_category: undefined,
+      zone_id: undefined,
+      posting_state_id: undefined,
+      prison: undefined,
+      training_institute_id: undefined,
+      ...next,
+    }));
   };
-
-  // Filter states based on selected zone
-  const filteredStates = React.useMemo(() => {
-    const states = genericData?.states;
-    if (!states) return [];
-    if (!filters.zone_id) return states;
-    return states.filter((state) => state.zone_id === Number(filters.zone_id));
-  }, [genericData, filters.zone_id]);
-
-  // Filter prisons based on selected zone and state
-  const filteredPrisons = React.useMemo(() => {
-    const prisons = genericData?.prisons;
-    const states = genericData?.states;
-
-    if (!prisons) return [];
-
-    let filtered = prisons;
-
-    // If zone is selected, filter by states in that zone
-    if (filters.zone_id && states) {
-      const statesInZone = states.filter(
-        (state) => state.zone_id === Number(filters.zone_id),
-      );
-      const stateIdsInZone = statesInZone.map((s) => s.id);
-      filtered = filtered.filter((prison) =>
-        stateIdsInZone.includes(prison.state_id),
-      );
-    }
-
-    // If state is selected, further filter by that state
-    if (filters.assigned_state != null) {
-      const selectedStateId = Number(filters.assigned_state);
-      filtered = filtered.filter(
-        (prison) => prison.state_id === selectedStateId,
-      );
-    }
-
-    return filtered;
-  }, [genericData, filters.zone_id, filters.assigned_state]);
 
   const hasActiveFilters = Object.values(filters).some(
     (val) => val !== undefined && val !== "",
@@ -109,36 +79,17 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
             </span>
           )}
         </div>
-        {hasActiveFilters && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onClear}
-            className="text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700"
-          >
-            <RotateCcw className="w-3 h-3 mr-1" />
-            Reset Filters
-          </Button>
-        )}
       </div>
 
+      <form onSubmit={submit}>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
         {/* Search */}
-        <div className="lg:col-span-2">
-          <label className="block mb-1 text-sm font-medium text-slate-700">
-            Search
-          </label>
-          <div className="relative">
-            <Search className="absolute w-4 h-4 -translate-y-1/2 left-3 top-1/2 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Search by name, service no, email, file no, ippis..."
-              value={filters.search || ""}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              className="w-full py-2 pl-10 pr-4 text-sm transition-colors border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500"
-            />
-          </div>
-        </div>
+        <SearchField
+          className="md:col-span-2"
+          value={draft.search}
+          onChange={handleSearchChange}
+          placeholder="Search by name, service no, email, file no, ippis..."
+        />
 
         {/* Status */}
         <div>
@@ -146,7 +97,7 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
             Status
           </label>
           <select
-            value={filters.staff_status_id ?? ""}
+            value={draft.staff_status_id ?? ""}
             onChange={(e) =>
               handleFilterChange(
                 "staff_status_id",
@@ -170,7 +121,7 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
             Gender
           </label>
           <select
-            value={filters.sex || ""}
+            value={draft.sex || ""}
             onChange={(e) => handleFilterChange("sex", e.target.value)}
             className="w-full px-3 py-2 text-sm transition-colors border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500"
           >
@@ -180,90 +131,19 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
           </select>
         </div>
 
-        {/* Zone */}
-        <div>
-          <label className="block mb-1 text-sm font-medium text-slate-700">
-            Zone
-          </label>
-          <select
-            value={filters.zone_id || ""}
-            onChange={(e) =>
-              handleZoneChange(e.target.value ? Number(e.target.value) : "")
-            }
-            disabled={isLoadingGeneric}
-            className="w-full px-3 py-2 text-sm transition-colors border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 disabled:opacity-50"
-          >
-            <option value="">All Zones</option>
-            {genericData?.zones?.map((zone) => (
-              <option key={zone.id} value={zone.id}>
-                {zone.zone}
-              </option>
-            ))}
-          </select>
+        {/* Posting */}
+        <div className="pt-2 border-t md:col-span-2 lg:col-span-4 border-slate-100">
+          <p className="text-xs font-semibold tracking-wide uppercase text-slate-500">
+            Posting
+          </p>
         </div>
-
-        {/* Assigned State */}
-        <div>
-          <label className="block mb-1 text-sm font-medium text-slate-700">
-            Assigned State
-            {filters.zone_id && (
-              <span className="ml-1 text-xs text-slate-500">
-                (filtered by zone)
-              </span>
-            )}
-          </label>
-          <select
-            value={
-              filters.assigned_state != null
-                ? String(filters.assigned_state)
-                : ""
-            }
-            onChange={(e) => handleStateChange(e.target.value)}
-            disabled={isLoadingGeneric}
-            className="w-full px-3 py-2 text-sm transition-colors border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 disabled:opacity-50"
-          >
-            <option value="">
-              {filters.zone_id ? `All States in Selected Zone` : "All States"}
-            </option>
-            {filteredStates.map((state) => (
-              <option key={state.id} value={state.id}>
-                {state.state}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Prison */}
-        <div>
-          <label className="block mb-1 text-sm font-medium text-slate-700">
-            Assigned Location
-            {(filters.zone_id || filters.assigned_state) && (
-              <span className="ml-1 text-xs text-slate-500">(filtered)</span>
-            )}
-          </label>
-          <select
-            value={filters.prison != null ? String(filters.prison) : ""}
-            onChange={(e) =>
-              handleFilterChange(
-                "prison",
-                e.target.value ? Number(e.target.value) : "",
-              )
-            }
-            disabled={isLoadingGeneric || !filters.assigned_state}
-            className="w-full px-3 py-2 text-sm transition-colors border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 disabled:opacity-50"
-          >
-            <option value="">
-              {filters.assigned_state
-                ? `All locations in State`
-                : "Select State First"}
-            </option>
-            {filteredPrisons.map((prison) => (
-              <option key={prison.id} value={prison.id}>
-                {prison.prison_name}
-              </option>
-            ))}
-          </select>
-        </div>
+        <PostingFilterFields
+          value={postingValue}
+          onChange={handlePostingChange}
+          genericData={genericData}
+          disabled={isLoadingGeneric}
+        />
+        <div className="hidden lg:block lg:col-span-4 border-t border-slate-100" />
 
         {/* Work Distribution */}
         <div>
@@ -271,7 +151,7 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
             Work Distribution
           </label>
           <select
-            value={filters.work_distribution_id ?? ""}
+            value={draft.work_distribution_id ?? ""}
             onChange={(e) =>
               handleFilterChange(
                 "work_distribution_id",
@@ -295,7 +175,7 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
             Present Rank
           </label>
           <select
-            value={filters.present_rank || ""}
+            value={draft.present_rank || ""}
             onChange={(e) => handleFilterChange("present_rank", e.target.value)}
             disabled={isLoadingGeneric}
             className="w-full px-3 py-2 text-sm transition-colors border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 disabled:opacity-50"
@@ -315,7 +195,7 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
             Initial Rank
           </label>
           <select
-            value={filters.initial_rank || ""}
+            value={draft.initial_rank || ""}
             onChange={(e) => handleFilterChange("initial_rank", e.target.value)}
             disabled={isLoadingGeneric}
             className="w-full px-3 py-2 text-sm transition-colors border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 disabled:opacity-50"
@@ -335,7 +215,7 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
             Level
           </label>
           <select
-            value={filters.level || ""}
+            value={draft.level || ""}
             onChange={(e) =>
               handleFilterChange(
                 "level",
@@ -360,7 +240,7 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
             Age Range
           </label>
           <select
-            value={filters.age_range || ""}
+            value={draft.age_range || ""}
             onChange={(e) => handleFilterChange("age_range", e.target.value)}
             className="w-full px-3 py-2 text-sm transition-colors border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500"
           >
@@ -380,7 +260,7 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
             Directorates
           </label>
           <select
-            value={filters.directorate_id || ""}
+            value={draft.directorate_id || ""}
             onChange={(e) =>
               handleFilterChange(
                 "directorate_id",
@@ -399,31 +279,13 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
           </select>
         </div>
 
-        {/* Training Institutes */}
-        <div>
-          <label className="block mb-1 text-sm font-medium text-slate-700">
-            Training Institutes
-          </label>
-          <select
-            value={filters.training_institute_id || ""}
-            onChange={(e) =>
-              handleFilterChange(
-                "training_institute_id",
-                e.target.value ? Number(e.target.value) : "",
-              )
-            }
-            disabled={isLoadingGeneric}
-            className="w-full px-3 py-2 text-sm transition-colors border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 disabled:opacity-50"
-          >
-            <option value="">All Training Institutes</option>
-            {genericData?.training_institutes?.map((institutes) => (
-              <option key={institutes.id} value={institutes.id}>
-                {institutes.name}
-              </option>
-            ))}
-          </select>
-        </div>
       </div>
+      <FilterActions
+        showReset={hasActiveFilters}
+        onReset={onClear}
+        hasPendingChanges={hasPendingChanges}
+      />
+      </form>
     </div>
   );
 };

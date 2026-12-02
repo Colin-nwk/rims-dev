@@ -32,6 +32,9 @@ export interface PublicComplaintFormData {
   message: string;
 }
 
+/** Longest message the server accepts (plain text). */
+export const PUBLIC_COMPLAINT_MESSAGE_MAX = 5000;
+
 /**
  * Zod validation schema for public complaint form
  */
@@ -56,10 +59,14 @@ export const publicComplaintSchema = z.object({
     .or(z.literal("")),
   ippis: z
     .string({ error: "IPPIS is required" })
-    .min(1, "IPPIS is required"),
+    .trim()
+    .min(1, "IPPIS is required")
+    .max(50, "IPPIS must be less than 50 characters"),
   service_no: z
     .string({ error: "Service number is required" })
-    .min(1, "Service number is required"),
+    .trim()
+    .min(1, "Service number is required")
+    .max(50, "Service number must be less than 50 characters"),
   email: z
     .string()
     .email("Please enter a valid email address")
@@ -74,7 +81,12 @@ export const publicComplaintSchema = z.object({
     .max(255, "Subject must be less than 255 characters"),
   message: z
     .string({ error: "Message is required" })
-    .min(1, "Message is required"),
+    .trim()
+    .min(1, "Message is required")
+    .max(
+      PUBLIC_COMPLAINT_MESSAGE_MAX,
+      `Message must be at most ${PUBLIC_COMPLAINT_MESSAGE_MAX} characters`,
+    ),
 });
 
 export type PublicComplaintFormSchema = z.infer<typeof publicComplaintSchema>;

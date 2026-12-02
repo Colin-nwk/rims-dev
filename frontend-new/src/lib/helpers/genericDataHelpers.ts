@@ -47,6 +47,9 @@ interface NamedLookupItem {
  * @param states - Array of states
  * @returns State name or the original value if not found, or undefined if no value provided
  */
+const isNumericId = (value: string | number): boolean =>
+  /^\d+$/.test(value.toString());
+
 export function getStateName(
   stateValue?: string | number | StateLike | null,
   states?: State[] | null,
@@ -69,7 +72,8 @@ export function getStateName(
     return undefined;
   }
 
-  if (!states) return stateValue.toString();
+  // An id with no lookup list to resolve it against shows nothing, never the raw id
+  if (!states) return isNumericId(stateValue) ? undefined : stateValue.toString();
 
   // Check if the value is numeric (ID)
   const stateValueStr = stateValue.toString();
@@ -158,7 +162,7 @@ export function getPrisonName(
     return undefined;
   }
 
-  if (!prisons) return prisonValue.toString();
+  if (!prisons) return isNumericId(prisonValue) ? undefined : prisonValue.toString();
 
   // Check if the value is numeric (ID)
   const prisonValueStr = prisonValue.toString();
@@ -199,7 +203,7 @@ export function getRankName(
     return undefined;
   }
 
-  if (!ranks) return rankValue.toString();
+  if (!ranks) return isNumericId(rankValue) ? undefined : rankValue.toString();
 
   // Check if the value is numeric (ID)
   const rankValueStr = rankValue.toString();
@@ -218,7 +222,8 @@ function getNamedLookupName(
 ): string | undefined {
   if (id === null || id === undefined) return undefined;
   if (!items?.length) return undefined;
-  const match = items.find((item) => item.id === id);
+  // Ids can arrive as numbers or numeric strings
+  const match = items.find((item) => Number(item.id) === Number(id));
   return match?.name;
 }
 

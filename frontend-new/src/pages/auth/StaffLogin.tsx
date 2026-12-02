@@ -1,8 +1,11 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
+import { useState } from "react";
 import { Formik, Form, type FormikHelpers } from "formik";
 import { toFormikValidationSchema } from "zod-formik-adapter";
+import { takeReturnAfterLogin } from "@/lib/api/apiClient";
 import { toast } from "react-toastify";
 import { Button } from "@/components/ui/button";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { useStaffLogin } from "@/hooks/useAuth";
@@ -10,11 +13,13 @@ import {
   staffLoginSchema,
   type StaffLoginFormData,
 } from "@/lib/api/auth/schemas";
+import { applyServerErrors } from "@/lib/forms/applyServerErrors";
 import AuthLayout from "@/layouts/AuthLayout";
 
 export default function StaffLogin() {
-  const navigate = useNavigate();
   const { mutate: login, isPending } = useStaffLogin();
+  const [formError, setFormError] = useState<string | null>(null);
+  const [wrongCredentials, setWrongCredentials] = useState(false);
 
   const initialValues: StaffLoginFormData = {
     service_no: "",
@@ -23,22 +28,27 @@ export default function StaffLogin() {
 
   const handleSubmit = (
     values: StaffLoginFormData,
-    { setSubmitting }: FormikHelpers<StaffLoginFormData>,
+    helpers: FormikHelpers<StaffLoginFormData>,
   ) => {
+    setFormError(null);
+    setWrongCredentials(false);
     login(values, {
       onSuccess: () => {
         toast.success("Login successful! Welcome back.");
-        window.location.href = "/dashboard";
+        window.location.href = takeReturnAfterLogin();
       },
       onError: (error) => {
-        toast.error(
-          error.message || "Login failed. Please check your credentials.",
+        if (applyServerErrors(error, helpers, ["service_no", "password"])) {
+          return;
+        }
+        setWrongCredentials(error.status === 422);
+        setFormError(
+          error.status === 422
+            ? "The service number or password is incorrect."
+            : error.message || "Login failed. Please try again.",
         );
-        setSubmitting(false);
       },
-      onSettled: () => {
-        setSubmitting(false);
-      },
+      onSettled: () => helpers.setSubmitting(false),
     });
   };
 
@@ -86,7 +96,25 @@ export default function StaffLogin() {
           validateOnChange={false}
         >
           {({ errors, touched, isSubmitting, getFieldProps }) => (
-            <Form className="space-y-4 sm:space-y-5">
+            <Form className="space-y-4 sm:space-y-5" noValidate>
+              {formError && (
+                <FormAlert>
+                  <p>{formError}</p>
+                  {wrongCredentials && (
+                    <p>
+                      Forgotten it?{" "}
+                      <Link
+                        to="/forgot-password?type=staff"
+                        className="font-semibold underline"
+                      >
+                        Reset your password
+                      </Link>
+                      .
+                    </p>
+                  )}
+                </FormAlert>
+              )}
+
               <Input
                 label="Service Number"
                 type="text"
@@ -110,18 +138,12 @@ export default function StaffLogin() {
 
               {/* Forgot Password Link */}
               <div className="flex items-center justify-end">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    navigate("/forgot-password");
-                  }}
-                  className="text-xs font-medium transition-colors sm:text-sm text-ncos-green-900 hover:text-gold-600 disabled:opacity-50 active:text-gold-700"
-                  disabled={isPending || isSubmitting}
+                <Link
+                  to="/forgot-password?type=staff"
+                  className="text-xs font-medium transition-colors sm:text-sm text-ncos-green-900 hover:text-gold-600 active:text-gold-700"
                 >
                   Forgot password?
-                </button>
+                </Link>
               </div>
 
               {/* Submit Button */}
@@ -134,19 +156,26 @@ export default function StaffLogin() {
                 {isPending || isSubmitting ? "Signing in..." : "Sign In"}
               </Button>
 
-              {/* Public Complaint Link */}
-              <div className="mt-4 text-center">
+              {/* Other entry points */}
+              <div className="mt-4 space-y-1 text-center">
                 <p className="text-xs text-slate-600 sm:text-sm">
-                  Need to submit a complaint?
+                  Need to contact an administrator?{" "}
+                  <Link
+                    to="/complaint"
+                    className="font-semibold transition-colors text-ncos-green-900 hover:text-gold-600 hover:underline"
+                  >
+                    Go to Public Complaint Portal
+                  </Link>
                 </p>
-                <button
-                  type="button"
-                  onClick={() => navigate("/complaint")}
-                  className="text-xs font-semibold transition-colors sm:text-sm text-ncos-green-900 hover:text-gold-600 hover:underline"
-                  disabled={isPending || isSubmitting}
-                >
-                  Go to Public Complaint Portal
-                </button>
+                <p className="text-xs text-slate-600 sm:text-sm">
+                  Administrator?{" "}
+                  <Link
+                    to="/admin-login"
+                    className="font-semibold transition-colors text-ncos-green-900 hover:text-gold-600 hover:underline"
+                  >
+                    Go to Admin Login
+                  </Link>
+                </p>
               </div>
             </Form>
           )}

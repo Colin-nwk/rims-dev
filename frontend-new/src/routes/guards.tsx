@@ -2,8 +2,12 @@ import { useAuth } from "@/hooks/useAuthContext";
 import MainLayout from "@/layouts/MainLayout";
 import { isAdminUser, isStaffUser } from "@/lib/api/auth/types";
 import { NavItem } from "@/types";
+import { Suspense, useEffect } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { PageLoader } from "@/components/ui/PageLoader";
+import { toast } from "react-toastify";
 import { ROUTES } from "./constants";
+import { permissionsForRoute } from "./permissions";
 import { useMainNavItems, useOthersNavItems } from "./navigation";
 
 /**
@@ -101,7 +105,6 @@ export function ProtectedRoute({
     isAuthenticated,
     isLoading,
     hasAnyRole,
-    hasPermission,
     hasAnyPermission,
     hasAllPermissions,
   } = useAuth();
@@ -113,16 +116,21 @@ export function ProtectedRoute({
   // Filter navigation items based on user type
   const filterNavItems = (items: NavItem[]): NavItem[] => {
     if (!user) return items;
-    const permittedItems = items.filter(
-      (item) =>
-        !item.requiredPermission || hasPermission(item.requiredPermission),
-    );
     if (isStaffUser(user)) {
-      // Staff users only see non-admin items
-      return permittedItems.filter((item) => !item.adminOnly);
+      // Staff users only see non-admin items (they work with their own records)
+      return items.filter((item) => !item.adminOnly);
     }
-    // Admin users see all items except staff only
-    return permittedItems.filter((item) => !item.staffOnly);
+    // Admin users only see pages they have view access to, and nothing staff-only
+    return items.filter(
+      (item) =>
+        !item.staffOnly &&
+        (!item.requiredPermission ||
+          hasAnyPermission(
+            Array.isArray(item.requiredPermission)
+              ? item.requiredPermission
+              : [item.requiredPermission],
+          )),
+    );
   };
 
   const filteredMainNav = filterNavItems(mainNavItems);
@@ -159,21 +167,56 @@ export function ProtectedRoute({
   // Render children or Outlet wrapped with MainLayout
   return (
     <MainLayout navItems={filteredMainNav} othersItems={filteredOthersNav}>
-      {children ? children : <Outlet />}
+      {/* Pages load on demand: keep the layout visible while their code downloads */}
+      <Suspense fallback={<PageLoader />}>
+        {children ? children : <Outlet />}
+      </Suspense>
     </MainLayout>
   );
 }
 
-export function PermissionRoute({
-  permission,
+/**
+ * Sends the user to their profile with a short notice. Used when someone opens a page
+ * (for example by typing its URL) that they have no permission to view.
+ */
+function AccessRedirect() {
+  useEffect(() => {
+    toast.info("You don't have access to that page.", {
+      toastId: "no-page-access",
+    });
+  }, []);
+
+  return <Navigate to={ROUTES.PROFILE} replace />;
+}
+
+/**
+ * Permission route guard. Administrators need any one of the page's view permissions
+ * (see ROUTE_PERMISSIONS) or they are redirected to their profile. Staff members work
+ * with their own records and are not checked here.
+ */
+export function RequirePermission({
+  path,
+  permissions,
   children,
 }: {
-  permission: string;
+  /** Route path whose permissions to use (defaults to the shared map). */
+  path?: string;
+  /** Explicit permissions, overriding the map. */
+  permissions?: string[];
   children: React.ReactNode;
 }) {
-  const { hasPermission } = useAuth();
+  const { user, isLoading, hasAnyPermission } = useAuth();
+  const required = permissions ?? permissionsForRoute(path);
 
-  return hasPermission(permission) ? <>{children}</> : <UnauthorizedAccess />;
+  if (isLoading) {
+    return <AuthLoadingSpinner />;
+  }
+
+  if (!user || isStaffUser(user) || !required || required.length === 0) {
+    return <>{children}</>;
+  }
+
+  return hasAnyPermission(required) ? <>{children}</> : <AccessRedirect />;
 }
 
 interface GuestRouteProps {
@@ -211,7 +254,7 @@ export function GuestRoute({
 }
 
 interface AdminOnlyRouteProps {
-  /** Path to redirect staff users to */
+  /** Path to redirect staff users to (their profile by default) */
   redirectTo?: string;
   /** Custom children instead of Outlet */
   children?: React.ReactNode;
@@ -219,10 +262,10 @@ interface AdminOnlyRouteProps {
 
 /**
  * Admin Only Route Guard
- * Redirects staff users to dashboard - admin pages only
+ * Redirects staff users to their profile - admin pages only
  */
 export function AdminOnlyRoute({
-  redirectTo = ROUTES.DASHBOARD,
+  redirectTo = ROUTES.PROFILE,
   children,
 }: AdminOnlyRouteProps) {
   const { user, isLoading } = useAuth();

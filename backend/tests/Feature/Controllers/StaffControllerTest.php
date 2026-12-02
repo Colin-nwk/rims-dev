@@ -91,6 +91,35 @@ class StaffControllerTest extends TestCase
         $this->assertDatabaseHas('staff', ['id' => $staff->id, 'surname' => $staff->surname]);
     }
 
+    public function test_update_rejects_account_number_that_is_not_ten_digits()
+    {
+        $this->actingAs(User::factory()->create());
+        \Illuminate\Support\Facades\Gate::define('staff.edit', fn () => true);
+        $staff = \App\Models\Staff::factory()->create();
+
+        foreach (['12345', '12345678901', '01234abcde'] as $invalid) {
+            $this->putJson("/api/v1/staff/{$staff->service_no}", ['details' => ['account_number' => $invalid]])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('details.account_number');
+        }
+
+        $this->putJson("/api/v1/staff/{$staff->service_no}", ['details' => ['account_number' => '0123456789']])
+            ->assertStatus(200);
+    }
+
+    public function test_index_filters_by_posting_category()
+    {
+        $this->actingAs(User::factory()->create());
+        \Illuminate\Support\Facades\Gate::define('staff.view', fn () => true);
+
+        \App\Models\Staff::factory()->count(2)->create(['posting_category' => 'headquarters']);
+        \App\Models\Staff::factory()->create(['posting_category' => 'zone']);
+        \App\Models\Staff::factory()->create(['posting_category' => null]);
+
+        $this->getJson('/api/v1/staff?posting_category=headquarters')->assertOk()->assertJsonCount(2, 'data.data');
+        $this->getJson('/api/v1/staff?posting_category=none')->assertOk()->assertJsonCount(1, 'data.data');
+    }
+
     public function test_index_returns_staff_list()
     {
         $user = User::factory()->create();
@@ -127,9 +156,10 @@ class StaffControllerTest extends TestCase
             ->assertJsonPath('data.service_no', $staff->service_no);
     }
 
-    public function test_destroy_deletes_staff()
+    public function test_destroy_submits_deletion_for_approval_and_deletes_only_on_approval()
     {
         $user = User::factory()->create();
+        $admin = User::factory()->create();
         $this->actingAs($user);
 
         $staff = \App\Models\Staff::factory()->create();
@@ -141,7 +171,17 @@ class StaffControllerTest extends TestCase
         \Illuminate\Support\Facades\Gate::define('staff.delete', fn () => true);
 
         $response = $this->deleteJson("/api/v1/staff/{$staff->service_no}");
-        $response->assertStatus(204);
+        $response->assertStatus(202)
+            ->assertJsonPath('data.type', 'DELETE')
+            ->assertJsonPath('data.status', 'PENDING')
+            ->assertJsonPath('data.service_no', $staff->service_no);
+
+        $this->assertDatabaseHas('staff', ['id' => $staff->id]);
+
+        // A second request while one is pending is refused
+        $this->deleteJson("/api/v1/staff/{$staff->service_no}")->assertStatus(422);
+
+        app(\App\Services\ChangeRequestService::class)->approve($response->json('data.id'), $admin);
 
         $this->assertDatabaseMissing('staff', ['id' => $staff->id]);
     }
@@ -273,11 +313,25 @@ class StaffControllerTest extends TestCase
         \Illuminate\Support\Facades\Gate::define('staff.edit', fn () => true);
 
         $response = $this->postJson("/api/v1/staff/{$staff->service_no}/reset-password", [
-            'password' => 'short',
-            'password_confirmation' => 'short',
+            'password' => 'abcd',
+            'password_confirmation' => 'abcd',
         ]);
 
         $response->assertStatus(422)
             ->assertJsonValidationErrors(['password']);
+    }
+
+    public function test_admin_reset_password_accepts_five_character_lowercase_password()
+    {
+        $this->actingAs(User::factory()->create());
+        $staff = \App\Models\Staff::factory()->create();
+        \Illuminate\Support\Facades\Gate::define('staff.edit', fn () => true);
+
+        $this->postJson("/api/v1/staff/{$staff->service_no}/reset-password", [
+            'password' => 'abcde',
+            'password_confirmation' => 'abcde',
+        ])->assertStatus(200);
+
+        $this->assertTrue(\Illuminate\Support\Facades\Hash::check('abcde', $staff->fresh()->password));
     }
 }

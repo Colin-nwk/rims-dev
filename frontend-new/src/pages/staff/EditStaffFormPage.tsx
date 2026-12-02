@@ -3,6 +3,13 @@ import { useNavigate, useParams } from "react-router-dom";
 import { Formik, Form, FormikProps } from "formik";
 import { toast } from "react-toastify";
 import {
+  applyServerFieldErrors,
+  getErrorMessage,
+  getErrorStatus,
+} from "@/lib/api/errors";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
+import { DirtyReporter } from "@/components/ui/DirtyReporter";
+import {
   ChevronLeft,
   Save,
   AlertCircle,
@@ -31,16 +38,19 @@ import { useAuth } from "@/hooks/useAuthContext";
 import { isStaffUser } from "@/lib/api/auth/types";
 import {
   getDirectorateName,
-  getPrisonName,
   getRankName,
   getStaffStatusName,
-  getStateId,
-  getStateName,
-  getTrainingInstituteName,
   getWorkDistributionName,
 } from "@/lib/helpers/genericDataHelpers";
 import { ChangePasswordModal } from "@/components/staff/ChangePasswordModal";
 import { TabNav } from "@/components/staff/StaffFormTabs";
+import { LockedField } from "@/components/staff/LockedField";
+import { PostingLocationFields } from "@/components/staff/PostingLocationFields";
+import {
+  POSTING_LOCATION_FIELDS,
+  describePostingLocation,
+  validatePostingLocation,
+} from "@/lib/helpers/postingLocation";
 
 // Combined form values type for Edit (All tables)
 type EditStaffFormValues = Omit<CreateStaffDTO, "photo"> & {
@@ -236,57 +246,70 @@ const getChangedFields = (
   return changedFields;
 };
 
+/** Input that explains why it is read-only when `locked`. */
+const LockableInput: React.FC<
+  React.ComponentProps<typeof Input> & { locked?: boolean }
+> = ({ locked, ...props }) => (
+  <LockedField locked={Boolean(locked)} label={props.label}>
+    <Input {...props} disabled={props.disabled || locked} />
+  </LockedField>
+);
+
 // Select component
 const Select: React.FC<
   {
     label?: string;
     error?: string;
+    /** Read-only for this user: shows the "not permitted" hint when pressed. */
+    locked?: boolean;
     children: React.ReactNode;
   } & React.SelectHTMLAttributes<HTMLSelectElement>
-> = ({ label, error, children, className, id, required, ...props }) => {
+> = ({ label, error, locked, children, className, id, required, ...props }) => {
   const generatedId = React.useId();
   const selectId = id || generatedId;
 
   return (
-    <div className="w-full space-y-1.5">
-      {label && (
-        <label
-          htmlFor={selectId}
-          className={`block text-sm font-medium ${error ? "text-red-600" : "text-slate-700"}`}
-        >
-          {label}
-          {required && <span className="ml-1 text-red-500">*</span>}
-        </label>
-      )}
-      <div className="relative">
-        <select
-          id={selectId}
-          required={required}
-          className={`flex h-10 w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 transition-all duration-200 ${
-            error
-              ? "border-red-500 focus:ring-red-500 bg-red-50"
-              : "border-slate-300 focus:ring-emerald-500"
-          } ${className || ""}`}
-          {...props}
-        >
-          {children}
-        </select>
+    <LockedField locked={Boolean(locked)} label={label}>
+      <div className="w-full space-y-1.5">
+        {label && (
+          <label
+            htmlFor={selectId}
+            className={`block text-sm font-medium ${error ? "text-red-600" : "text-slate-700"}`}
+          >
+            {label}
+            {required && <span className="ml-1 text-red-500">*</span>}
+          </label>
+        )}
+        <div className="relative">
+          <select
+            id={selectId}
+            required={required}
+            className={`flex h-10 w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 transition-all duration-200 ${
+              error
+                ? "border-red-500 focus:ring-red-500 bg-red-50"
+                : "border-slate-300 focus:ring-emerald-500"
+            } ${className || ""}`}
+            {...props}
+          >
+            {children}
+          </select>
+          {error && (
+            <div className="absolute inset-y-0 right-0 flex items-center pr-8 pointer-events-none">
+              <AlertCircle className="w-4 h-4 text-red-500" />
+            </div>
+          )}
+        </div>
         {error && (
-          <div className="absolute inset-y-0 right-0 flex items-center pr-8 pointer-events-none">
-            <AlertCircle className="w-4 h-4 text-red-500" />
-          </div>
+          <p
+            className="flex items-center gap-1 text-xs font-medium text-red-600"
+            role="alert"
+          >
+            <AlertCircle className="w-3 h-3" />
+            {error}
+          </p>
         )}
       </div>
-      {error && (
-        <p
-          className="flex items-center gap-1 text-xs font-medium text-red-600"
-          role="alert"
-        >
-          <AlertCircle className="w-3 h-3" />
-          {error}
-        </p>
-      )}
-    </div>
+    </LockedField>
   );
 };
 
@@ -471,7 +494,8 @@ const BasicInfoTab: React.FC<{
         </h4>
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <Input
+            <LockableInput
+              locked={basicInfoLocked}
               label="Surname"
               name="surname"
               value={values.surname}
@@ -482,7 +506,8 @@ const BasicInfoTab: React.FC<{
               required
               disabled={basicInfoLocked}
             />
-            <Input
+            <LockableInput
+              locked={basicInfoLocked}
               label="First Name"
               name="first_name"
               value={values.first_name}
@@ -493,7 +518,8 @@ const BasicInfoTab: React.FC<{
               required
               disabled={basicInfoLocked}
             />
-            <Input
+            <LockableInput
+              locked={basicInfoLocked}
               label="Other Names"
               name="other_names"
               value={values.other_names || ""}
@@ -506,6 +532,7 @@ const BasicInfoTab: React.FC<{
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <Select
+              locked={basicInfoLocked}
               label="Gender"
               name="sex"
               value={values.sex || ""}
@@ -521,7 +548,8 @@ const BasicInfoTab: React.FC<{
                 </option>
               ))}
             </Select>
-            <Input
+            <LockableInput
+              locked={basicInfoLocked}
               label="Date of Birth"
               name="dob"
               type="date"
@@ -531,7 +559,8 @@ const BasicInfoTab: React.FC<{
               error={touched.dob ? errors.dob : undefined}
               disabled={basicInfoLocked}
             />
-            <Input
+            <LockableInput
+              locked={basicInfoLocked}
               label="Phone Number"
               name="phone_number"
               value={values.phone_number || ""}
@@ -542,7 +571,8 @@ const BasicInfoTab: React.FC<{
               disabled={basicInfoLocked}
             />
           </div>
-          <Input
+          <LockableInput
+            locked={basicInfoLocked}
             label="Email"
             name="email"
             type="email"
@@ -574,7 +604,8 @@ const BasicInfoTab: React.FC<{
               disabled
               required
             />
-            <Input
+            <LockableInput
+              locked={basicInfoLocked}
               label="IPPIS Number"
               name="ippis"
               value={values.ippis || ""}
@@ -584,7 +615,8 @@ const BasicInfoTab: React.FC<{
               placeholder="e.g., 123456789"
               disabled={basicInfoLocked}
             />
-            <Input
+            <LockableInput
+              locked={basicInfoLocked}
               label="File Number"
               name="file_no"
               value={values.file_no || ""}
@@ -595,8 +627,9 @@ const BasicInfoTab: React.FC<{
               disabled={basicInfoLocked}
             />
           </div>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <Input
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <LockableInput
+              locked={basicInfoLocked}
               label="Department"
               name="department"
               value={values.department || ""}
@@ -607,7 +640,8 @@ const BasicInfoTab: React.FC<{
               required
               disabled={basicInfoLocked}
             />
-            <Input
+            <LockableInput
+              locked={basicInfoLocked}
               label="Duty / Role"
               name="duty"
               value={values.duty || ""}
@@ -617,72 +651,8 @@ const BasicInfoTab: React.FC<{
               placeholder="e.g., Registry Officer"
               disabled={basicInfoLocked}
             />
-          </div>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
             <Select
-              label="Work Distribution"
-              name="work_distribution_id"
-              value={values.work_distribution_id ?? ""}
-              onChange={(e) => {
-                const val = e.target.value;
-                setFieldValue(
-                  "work_distribution_id",
-                  val === "" ? undefined : Number(val),
-                );
-              }}
-              onBlur={handleBlur}
-              disabled={basicInfoLocked || isLoadingGeneric}
-            >
-              <option value="">Not specified</option>
-              {genericData?.work_distributions?.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </Select>
-            <Select
-              label="Training Institute"
-              name="training_institute_id"
-              value={values.training_institute_id ?? ""}
-              onChange={(e) => {
-                const val = e.target.value;
-                setFieldValue(
-                  "training_institute_id",
-                  val === "" ? undefined : Number(val),
-                );
-              }}
-              onBlur={handleBlur}
-              disabled={isLoadingGeneric}
-            >
-              <option value="">Not specified</option>
-              {genericData?.training_institutes?.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </Select>
-            <Select
-              label="Directorate"
-              name="directorate_id"
-              value={values.directorate_id ?? ""}
-              onChange={(e) => {
-                const val = e.target.value;
-                setFieldValue(
-                  "directorate_id",
-                  val === "" ? undefined : Number(val),
-                );
-              }}
-              onBlur={handleBlur}
-              disabled={isLoadingGeneric}
-            >
-              <option value="">Not specified</option>
-              {genericData?.directorates?.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </Select>
-            <Select
+              locked={basicInfoLocked}
               label="Staff Status"
               name="staff_status_id"
               value={values.staff_status_id ?? ""}
@@ -723,6 +693,7 @@ const BasicInfoTab: React.FC<{
               ))}
             </Select>
             <Select
+              locked={basicInfoLocked}
               label="Initial Rank"
               name="initial_rank"
               value={values.initial_rank || ""}
@@ -739,6 +710,7 @@ const BasicInfoTab: React.FC<{
               ))}
             </Select>
             <Select
+              locked={basicInfoLocked}
               label="Grade Level"
               name="level"
               value={values.level ?? ""}
@@ -771,15 +743,20 @@ const PostingOriginTab: React.FC<{
   isLoadingGeneric: boolean;
   /** Staff users may only edit Current Posting; Origin stays read-only */
   restrictOriginFieldsForStaffUser: boolean;
+  /** Staff users may not change Work Distribution (Directorate stays editable) */
+  restrictBasicInfoForStaffUser: boolean;
 }> = ({
   formik,
   genericData,
   isLoadingGeneric,
   restrictOriginFieldsForStaffUser,
+  restrictBasicInfoForStaffUser,
 }) => {
-  const { values, errors, touched, handleChange, handleBlur } = formik;
+  const { values, errors, touched, handleChange, handleBlur, setFieldValue } =
+    formik;
 
   const originLocked = restrictOriginFieldsForStaffUser;
+  const basicInfoLocked = restrictBasicInfoForStaffUser;
 
   const filteredLGAs = React.useMemo(() => {
     const lgas = genericData?.lgas;
@@ -793,16 +770,6 @@ const PostingOriginTab: React.FC<{
     return lgas.filter((lga) => lga.state_id === selectedState.id);
   }, [genericData, values.state_of_origin]);
 
-  // Filter prisons based on selected assigned_state (now an ID)
-  const filteredPrisons = React.useMemo(() => {
-    const prisons = genericData?.prisons;
-    if (!prisons) return [];
-    if (!values.assigned_state) return prisons;
-    // assigned_state is now an ID, so compare directly
-    const stateId = Number(values.assigned_state);
-    return prisons.filter((prison) => prison.state_id === stateId);
-  }, [genericData, values.assigned_state]);
-
   return (
     <div className="space-y-4">
       <h4 className="pb-2 font-medium border-b text-slate-900 border-slate-200">
@@ -810,6 +777,7 @@ const PostingOriginTab: React.FC<{
       </h4>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Select
+          locked={originLocked}
           label="State of Origin"
           name="state_of_origin"
           value={values.state_of_origin || ""}
@@ -832,9 +800,7 @@ const PostingOriginTab: React.FC<{
           onChange={handleChange}
           onBlur={handleBlur}
           error={touched.lga ? errors.lga : undefined}
-          disabled={
-            originLocked || isLoadingGeneric || !values.state_of_origin
-          }
+          disabled={originLocked || isLoadingGeneric || !values.state_of_origin}
         >
           <option value="">
             {values.state_of_origin ? "Select LGA" : "Select State First"}
@@ -850,87 +816,59 @@ const PostingOriginTab: React.FC<{
       <h4 className="pt-2 pb-2 font-medium border-b text-slate-900 border-slate-200">
         Current Posting
       </h4>
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Select
-          label="Assigned State"
-          name="assigned_state"
-          value={values.assigned_state || ""}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          error={touched.assigned_state ? errors.assigned_state : undefined}
-          disabled={isLoadingGeneric}
-        >
-          <option value="">Select Assigned State</option>
-          {genericData?.states?.map((state) => (
-            <option key={state.id} value={state.id}>
-              {state.state}
-            </option>
-          ))}
-        </Select>
-        <Select
-          label="Custodial Center"
-          name="prison"
-          value={values.prison || ""}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          error={touched.prison ? errors.prison : undefined}
-          disabled={isLoadingGeneric || !values.assigned_state}
-        >
-          <option value="">
-            {values.assigned_state
-              ? "Select Custodial Center"
-              : "Select State First"}
-          </option>
-          {filteredPrisons.map((prison) => (
-            <option key={prison.id} value={prison.id}>
-              {prison.prison_name}
-            </option>
-          ))}
-        </Select>
-      </div>
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Select
-          label="Initial Command"
-          name="initial_command"
-          value={values.initial_command || ""}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          error={touched.initial_command ? errors.initial_command : undefined}
-          disabled={isLoadingGeneric}
-        >
-          <option value="">Select Initial Command</option>
-          {genericData?.states?.map((state) => (
-            <option key={state.id} value={state.id}>
-              {state.state}
-            </option>
-          ))}
-        </Select>
-        <Select
-          label="Present Command"
-          name="present_command"
-          value={values.present_command || ""}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          error={touched.present_command ? errors.present_command : undefined}
-          disabled={isLoadingGeneric}
-        >
-          <option value="">Select Present Command</option>
-          {genericData?.states?.map((state) => (
-            <option key={state.id} value={state.id}>
-              {state.state}
-            </option>
-          ))}
-        </Select>
-      </div>
-      <Input
-        label="Command Post Date"
-        name="command_post_date"
-        type="date"
-        value={values.command_post_date || ""}
-        onChange={handleChange}
-        onBlur={handleBlur}
-        error={touched.command_post_date ? errors.command_post_date : undefined}
+      <PostingLocationFields
+        values={values as unknown as Record<string, unknown>}
+        setFieldValue={(field, value) => setFieldValue(field, value)}
+        errors={errors as Record<string, unknown>}
+        genericData={genericData}
+        disabled={isLoadingGeneric}
+        dateField="command_post_date"
       />
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <Select
+          locked={basicInfoLocked}
+          label="Work Distribution"
+          name="work_distribution_id"
+          value={values.work_distribution_id ?? ""}
+          onChange={(e) => {
+            const val = e.target.value;
+            setFieldValue(
+              "work_distribution_id",
+              val === "" ? undefined : Number(val),
+            );
+          }}
+          onBlur={handleBlur}
+          disabled={basicInfoLocked || isLoadingGeneric}
+        >
+          <option value="">Not specified</option>
+          {genericData?.work_distributions?.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </Select>
+        <Select
+          label="Directorate"
+          name="directorate_id"
+          value={values.directorate_id ?? ""}
+          onChange={(e) => {
+            const val = e.target.value;
+            setFieldValue(
+              "directorate_id",
+              val === "" ? undefined : Number(val),
+            );
+          }}
+          onBlur={handleBlur}
+          disabled={isLoadingGeneric}
+        >
+          <option value="">Not specified</option>
+          {genericData?.directorates?.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </Select>
+      </div>
     </div>
   );
 };
@@ -972,7 +910,8 @@ const IdentityDocsTab: React.FC<{
           error={touched.details?.bvn ? errors.details?.bvn : undefined}
           placeholder="Bank Verification Number"
         />
-        <Input
+        <LockableInput
+          locked={identityDocsLocked}
           label="IPPIS (Details)"
           name="details.ippis"
           value={values.details?.ippis || ""}
@@ -984,7 +923,8 @@ const IdentityDocsTab: React.FC<{
         />
       </div>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Input
+        <LockableInput
+          locked={identityDocsLocked}
           label="PFA Name"
           name="details.pfa_name"
           value={values.details?.pfa_name || ""}
@@ -996,7 +936,8 @@ const IdentityDocsTab: React.FC<{
           placeholder="Pension Fund Administrator"
           disabled={identityDocsLocked}
         />
-        <Input
+        <LockableInput
+          locked={identityDocsLocked}
           label="Pension PIN"
           name="details.pension_pin"
           value={values.details?.pension_pin || ""}
@@ -1012,7 +953,8 @@ const IdentityDocsTab: React.FC<{
         />
       </div>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Input
+        <LockableInput
+          locked={identityDocsLocked}
           label="Date of First Appointment"
           name="date_of_first_appointment"
           type="date"
@@ -1026,7 +968,8 @@ const IdentityDocsTab: React.FC<{
           }
           disabled={identityDocsLocked}
         />
-        <Input
+        <LockableInput
+          locked={identityDocsLocked}
           label="Present Appointment Date"
           name="present_appointment_date"
           type="date"
@@ -1421,11 +1364,18 @@ const FamilyNOKTab: React.FC<{
   );
 };
 
+// Nigerian (NUBAN) account numbers are exactly 10 digits.
+const accountNumberError = (value?: string): string | undefined =>
+  value && !/^\d{10}$/.test(value)
+    ? "Account number must be exactly 10 digits"
+    : undefined;
+
 // Tab 7: Banking
 const BankingTab: React.FC<{
   formik: FormikProps<EditStaffFormValues>;
 }> = ({ formik }) => {
-  const { values, errors, touched, handleChange, handleBlur } = formik;
+  const { values, errors, touched, handleChange, handleBlur, setFieldValue } =
+    formik;
 
   return (
     <div className="space-y-4">
@@ -1445,12 +1395,20 @@ const BankingTab: React.FC<{
           label="Account Number"
           name="details.account_number"
           value={values.details?.account_number || ""}
-          onChange={handleChange}
+          inputMode="numeric"
+          maxLength={10}
+          onChange={(e) =>
+            setFieldValue(
+              "details.account_number",
+              e.target.value.replace(/\D/g, "").slice(0, 10),
+            )
+          }
           onBlur={handleBlur}
           error={
-            touched.details?.account_number
+            accountNumberError(values.details?.account_number) ||
+            (touched.details?.account_number
               ? errors.details?.account_number
-              : undefined
+              : undefined)
           }
           placeholder="10-digit account number"
         />
@@ -1647,7 +1605,9 @@ const EducationTab: React.FC<{
 const ReviewTab: React.FC<{
   formik: FormikProps<EditStaffFormValues>;
   genericData: ReturnType<typeof useGenericData>["data"];
-}> = ({ formik, genericData }) => {
+  /** Status and verification are administrator-only, so staff users don't see them. */
+  hideAdminFields: boolean;
+}> = ({ formik, genericData, hideAdminFields }) => {
   const { values, setFieldValue } = formik;
 
   return (
@@ -1693,17 +1653,6 @@ const ReviewTab: React.FC<{
                 ) || "N/A"}
               </p>
             </div>
-            <div>
-              <p className="text-xs font-medium text-emerald-600 uppercase tracking-wide">
-                Training Institute
-              </p>
-              <p className="text-slate-900 font-medium">
-                {getTrainingInstituteName(
-                  values.training_institute_id,
-                  genericData?.training_institutes,
-                ) || "N/A"}
-              </p>
-            </div>
           </div>
           <div className="space-y-3">
             <div>
@@ -1739,55 +1688,47 @@ const ReviewTab: React.FC<{
             </div>
             <div>
               <p className="text-xs font-medium text-emerald-600 uppercase tracking-wide">
-                Assigned State
+                Current Posting
               </p>
               <p className="text-slate-900 font-medium">
-                {getStateName(values.assigned_state, genericData?.states) ||
-                  "Not Provided"}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs font-medium text-emerald-600 uppercase tracking-wide">
-                Custodial Center
-              </p>
-              <p className="text-slate-900 font-medium">
-                {getPrisonName(values.prison, genericData?.prisons) ||
-                  "Not Provided"}
+                {describePostingLocation(values, genericData) || "Not Provided"}
               </p>
             </div>
           </div>
         </div>
       </div>
 
-      <div className="space-y-4">
-        <div className="p-4 rounded-lg border border-slate-200 bg-white">
-          <Select
-            label="Status"
-            name="status"
-            value={values.status}
-            onChange={(e) => setFieldValue("status", Number(e.target.value))}
-          >
-            <option value={1}>Active</option>
-            <option value={0}>Inactive</option>
-          </Select>
-        </div>
+      {!hideAdminFields && (
+        <div className="space-y-4">
+          <div className="p-4 rounded-lg border border-slate-200 bg-white">
+            <Select
+              label="Status"
+              name="status"
+              value={values.status}
+              onChange={(e) => setFieldValue("status", Number(e.target.value))}
+            >
+              <option value={1}>Active</option>
+              <option value={0}>Inactive</option>
+            </Select>
+          </div>
 
-        <div className="flex items-center gap-3 p-4 rounded-lg border border-slate-200 bg-white">
-          <input
-            type="checkbox"
-            id="is_verified"
-            checked={values.is_verified === true}
-            onChange={(e) => setFieldValue("is_verified", e.target.checked)}
-            className="w-5 h-5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-          />
-          <label
-            htmlFor="is_verified"
-            className="text-sm font-medium text-slate-700"
-          >
-            Mark as Verified Staff
-          </label>
+          <div className="flex items-center gap-3 p-4 rounded-lg border border-slate-200 bg-white">
+            <input
+              type="checkbox"
+              id="is_verified"
+              checked={values.is_verified === true}
+              onChange={(e) => setFieldValue("is_verified", e.target.checked)}
+              className="w-5 h-5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+            />
+            <label
+              htmlFor="is_verified"
+              className="text-sm font-medium text-slate-700"
+            >
+              Mark as Verified Staff
+            </label>
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="p-4 rounded-lg border-l-4 border-emerald-500 bg-emerald-50">
         <p className="text-sm font-medium text-emerald-900">
@@ -1801,6 +1742,43 @@ const ReviewTab: React.FC<{
   );
 };
 
+/** Which tab of the edit form holds a field (for jumping to a server validation error). */
+const TAB_FIELDS: Record<string, string[]> = {
+  basic: [
+    "surname", "first_name", "other_names", "sex", "dob", "phone_number", "email", "photo",
+    "service_no", "ippis", "file_no", "department", "duty", "staff_status_id",
+    "present_rank", "initial_rank", "level",
+  ],
+  posting: [
+    "state_of_origin", "lga", "work_distribution_id", "directorate_id", "posting_category",
+    "zone_id", "posting_state_id", "prison", "training_institute_id", "command_post_date",
+  ],
+  identity: [
+    "details.nin", "details.bvn", "details.ippis", "details.pfa_name", "details.pension_pin",
+    "date_of_first_appointment", "present_appointment_date",
+  ],
+  physical: [
+    "details.place_of_birth", "details.height", "details.blood_group", "details.genotype",
+    "details.complexion", "details.hair_colour", "details.is_deformed", "details.deformity",
+    "details.is_convicted", "details.previous_convictions",
+  ],
+  addresses: ["details.contact_address", "details.permanent_home_address"],
+  family: [
+    "details.marital_status", "details.number_of_children", "details.spouse_name",
+    "details.spouse_phone", "details.next_of_kin_name", "details.next_of_kin_phone",
+    "details.next_of_kin_relationship", "details.next_of_kin_address",
+  ],
+  banking: ["details.bank_name", "details.account_number", "details.account_name"],
+};
+
+const tabForField = (field: string): string => {
+  if (field.startsWith("education")) return "education";
+  const match = Object.entries(TAB_FIELDS).find(([, fields]) =>
+    fields.includes(field),
+  );
+  return match ? match[0] : "review";
+};
+
 // Main EditStaffFormPage Component
 const EditStaffFormPage: React.FC = () => {
   const { serviceNo: urlServiceNo } = useParams<{ serviceNo: string }>();
@@ -1811,6 +1789,7 @@ const EditStaffFormPage: React.FC = () => {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState("basic");
   const [isSaving, setIsSaving] = useState(false);
+  const { setIsDirty, confirmLeave } = useUnsavedChangesGuard();
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
   // Determine if user is changing their own password
@@ -1839,18 +1818,17 @@ const EditStaffFormPage: React.FC = () => {
         department: staffData.data.department || "",
         duty: staffData.data.duty || "",
         work_distribution_id: staffData.data.work_distribution_id,
-        training_institute_id: staffData.data.training_institute_id,
+        training_institute_id: staffData.data.training_institute_id ?? "",
         directorate_id: staffData.data.directorate_id,
         staff_status_id: staffData.data.staff_status_id,
         present_rank: extractRankId(staffData.data.present_rank),
         initial_rank: extractRankId(staffData.data.initial_rank),
         level: staffData.data.level,
         step: staffData.data.step || "",
-        assigned_state:
-          getStateId(staffData.data.assigned_state, genericData?.states) ||
-          staffData.data.assigned_state ||
-          "",
-        prison: staffData.data.prison || "",
+        posting_category: staffData.data.posting_category || "",
+        posting_state_id: staffData.data.posting_state_id ?? "",
+        zone_id: staffData.data.zone_id ?? "",
+        prison: staffData.data.prison ? Number(staffData.data.prison) : "",
         dob: formatDateForInput(staffData.data.dob),
         date_of_first_appointment: formatDateForInput(
           staffData.data.date_of_first_appointment,
@@ -1861,12 +1839,6 @@ const EditStaffFormPage: React.FC = () => {
         command_post_date: formatDateForInput(staffData.data.command_post_date),
         state_of_origin: staffData.data.state_of_origin || "",
         lga: staffData.data.lga || "",
-        initial_command:
-          getStateName(staffData.data.initial_command, genericData?.states) ||
-          "",
-        present_command:
-          getStateName(staffData.data.present_command, genericData?.states) ||
-          "",
         file_no: staffData.data.file_no || "",
         ippis: staffData.data.ippis || "",
         description: staffData.data.description || "",
@@ -1908,7 +1880,9 @@ const EditStaffFormPage: React.FC = () => {
         initial_rank: "",
         level: undefined,
         step: "",
-        assigned_state: "",
+        posting_category: "",
+        posting_state_id: "",
+        zone_id: "",
         prison: "",
         dob: "",
         date_of_first_appointment: "",
@@ -1916,8 +1890,6 @@ const EditStaffFormPage: React.FC = () => {
         command_post_date: "",
         state_of_origin: "",
         lga: "",
-        initial_command: "",
-        present_command: "",
         file_no: "",
         ippis: "",
         description: "",
@@ -1930,14 +1902,53 @@ const EditStaffFormPage: React.FC = () => {
   // Handle save
   const handleSave = async (
     values: EditStaffFormValues,
-    formikHelpers?: { resetForm: () => void },
+    formikHelpers?: {
+      resetForm: () => void;
+      setErrors?: (errors: Record<string, string>) => void;
+      setFieldError?: (field: string, message: string | undefined) => void;
+      setFieldTouched?: (
+        field: string,
+        isTouched?: boolean,
+        shouldValidate?: boolean,
+      ) => unknown;
+    },
   ) => {
     if (!serviceNo) return;
+
+    const postingErrors = validatePostingLocation(
+      values as unknown as Record<string, unknown>,
+      "command_post_date",
+    );
+    if (Object.keys(postingErrors).length > 0) {
+      formikHelpers?.setErrors?.(postingErrors);
+      setActiveTab("posting");
+      toast.error("Complete the Current Posting section before saving.");
+      return;
+    }
+
+    const accountError = accountNumberError(values.details?.account_number);
+    if (accountError) {
+      setActiveTab("banking");
+      toast.error(accountError);
+      return;
+    }
 
     setIsSaving(true);
     try {
       // Extract only changed fields
       const changedFields = getChangedFields(values, initialValues);
+
+      // A posting is submitted as a whole block so the backend can resolve it.
+      const postingKeys = [
+        ...POSTING_LOCATION_FIELDS,
+        "command_post_date",
+      ] as const;
+      const postingChanged = postingKeys.some((key) => key in changedFields);
+      if (postingChanged && values.posting_category) {
+        postingKeys.forEach((key) => {
+          (changedFields as Record<string, unknown>)[key] = values[key];
+        });
+      }
 
       const submitData: CreateStaffDTO = {
         ...changedFields,
@@ -1950,11 +1961,8 @@ const EditStaffFormPage: React.FC = () => {
         data: submitData,
       });
 
-      // Wait for React Query to refetch and Formik to reinitialize with fresh data
-      // This prevents form state accumulation across multiple saves
-      await new Promise((resolve) => setTimeout(resolve, 100));
-
-      // Reset form to clear dirty state and use fresh initialValues from refetched data
+      // mutateAsync resolves after the hook has refetched the staff data, so the
+      // form can reset straight away to clear its dirty state.
       if (formikHelpers) {
         formikHelpers.resetForm();
       }
@@ -1969,20 +1977,29 @@ const EditStaffFormPage: React.FC = () => {
         },
       );
     } catch (error: unknown) {
-      const is404 =
-        error &&
-        typeof error === "object" &&
-        "response" in error &&
-        (error as { response?: { status?: number } }).response?.status === 404;
+      const status = getErrorStatus(error);
+      const failedFields =
+        formikHelpers?.setFieldError && formikHelpers.setFieldTouched
+          ? applyServerFieldErrors(error, {
+              setFieldError: formikHelpers.setFieldError,
+              setFieldTouched: formikHelpers.setFieldTouched,
+            })
+          : [];
 
-      if (is404) {
+      if (failedFields.length > 0) {
+        // Show the tab that holds the first problem field so the error is visible
+        setActiveTab(tabForField(failedFields[0]));
+        toast.error(
+          failedFields.length > 1
+            ? `${getErrorMessage(error)} (${failedFields.length} fields need attention)`
+            : getErrorMessage(error),
+        );
+      } else if (status === 404) {
         toast.error(
           "This staff record is currently pending approval. Please wait for the approval process to complete.",
         );
       } else {
-        const message =
-          error instanceof Error ? error.message : "An error occurred";
-        toast.error(message);
+        toast.error(getErrorMessage(error, "We could not submit your changes."));
       }
     } finally {
       setIsSaving(false);
@@ -2026,6 +2043,7 @@ const EditStaffFormPage: React.FC = () => {
         <div className="max-w-7xl mx-auto px-4 py-4">
           <button
             onClick={() => {
+              if (!confirmLeave()) return;
               if (user && isStaffUser(user)) {
                 navigate(ROUTES.PROFILE);
               } else {
@@ -2078,6 +2096,7 @@ const EditStaffFormPage: React.FC = () => {
       >
         {(formik) => (
           <Form>
+            <DirtyReporter dirty={formik.dirty} onChange={setIsDirty} />
             {/* Tab Navigation */}
             <TabNav activeTab={activeTab} onTabChange={setActiveTab} />
 
@@ -2089,7 +2108,9 @@ const EditStaffFormPage: React.FC = () => {
                     formik={formik}
                     genericData={genericData}
                     isLoadingGeneric={isLoadingGeneric}
-                    restrictBasicInfoForStaffUser={restrictBasicInfoForStaffUser}
+                    restrictBasicInfoForStaffUser={
+                      restrictBasicInfoForStaffUser
+                    }
                   />
                 )}
                 {activeTab === "posting" && (
@@ -2098,6 +2119,9 @@ const EditStaffFormPage: React.FC = () => {
                     genericData={genericData}
                     isLoadingGeneric={isLoadingGeneric}
                     restrictOriginFieldsForStaffUser={
+                      restrictBasicInfoForStaffUser
+                    }
+                    restrictBasicInfoForStaffUser={
                       restrictBasicInfoForStaffUser
                     }
                   />
@@ -2128,7 +2152,11 @@ const EditStaffFormPage: React.FC = () => {
                 {activeTab === "banking" && <BankingTab formik={formik} />}
                 {activeTab === "education" && <EducationTab formik={formik} />}
                 {activeTab === "review" && (
-                  <ReviewTab formik={formik} genericData={genericData} />
+                  <ReviewTab
+                    formik={formik}
+                    genericData={genericData}
+                    hideAdminFields={restrictBasicInfoForStaffUser}
+                  />
                 )}
 
                 {/* Save Button - Fixed at bottom of card */}

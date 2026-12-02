@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuthContext";
 import { useUserProfile } from "@/hooks/useAuth";
@@ -7,18 +8,21 @@ import {
   type StaffUser,
   type AdminUser,
 } from "@/lib/api/auth/types";
-import { getFileUrl } from "@/lib/api/apiClient";
+import { getPhotoThumbUrl } from "@/lib/api/apiClient";
 import { ROUTES } from "@/routes/constants";
 import { Button } from "@/components/ui/button";
 import { useGenericData } from "@/lib/api";
+import { AdminChangePasswordModal } from "@/components/users/AdminChangePasswordModal";
 import {
   getStateName,
-  getPrisonName,
   getWorkDistributionName,
   getDirectorateName,
-  getTrainingInstituteName,
   getStaffStatusName,
 } from "@/lib/helpers/genericDataHelpers";
+import {
+  POSTING_CATEGORY_LABELS,
+  describePostingLocation,
+} from "@/lib/helpers/postingLocation";
 import {
   User,
   Mail,
@@ -39,6 +43,7 @@ import {
   Edit,
   Landmark,
   Tag,
+  KeyRound,
 } from "lucide-react";
 
 // Info item component for consistent styling
@@ -47,11 +52,14 @@ const InfoItem = ({
   label,
   value,
   className = "",
+  isLoading = false,
 }: {
   icon: React.ElementType;
   label: string;
   value: string | number | null | undefined;
   className?: string;
+  /** The value is a lookup name that hasn't loaded yet: show a placeholder, not "-" or an id. */
+  isLoading?: boolean;
 }) => (
   <div className={`flex items-start gap-3 ${className}`}>
     <div className="p-2 rounded-lg bg-slate-100 shrink-0">
@@ -61,9 +69,16 @@ const InfoItem = ({
       <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
         {label}
       </p>
-      <p className="text-sm font-semibold text-slate-900 mt-0.5 wrap-break-word">
-        {value || "-"}
-      </p>
+      {isLoading ? (
+        <div
+          className="h-4 w-28 mt-1 rounded bg-slate-200 animate-pulse"
+          aria-label={`Loading ${label}`}
+        />
+      ) : (
+        <p className="text-sm font-semibold text-slate-900 mt-0.5 wrap-break-word">
+          {value || "-"}
+        </p>
+      )}
     </div>
   </div>
 );
@@ -95,7 +110,9 @@ const ProfileCard = ({
 
 // Staff profile component
 const StaffProfile = ({ user }: { user: StaffUser }) => {
-  const { data: genericData } = useGenericData();
+  const { data: genericData, isPending: lookupsLoading } = useGenericData();
+  // An empty list (not undefined) when lookups failed, so name helpers return nothing rather than the raw id
+  const states = genericData?.states ?? [];
 
   const formatDate = (dateString: string | null | undefined) => {
     if (!dateString) return "-";
@@ -106,13 +123,34 @@ const StaffProfile = ({ user }: { user: StaffUser }) => {
     });
   };
 
-  // Calculate retirement progress (handle null retirement info)
+  // Lookup names for ids; "-" while the lookups load, never the raw id
+  const levelLabel =
+    user.level != null
+      ? (genericData?.levels?.find(
+          (level) => Number(level.level_number) === Number(user.level),
+        )?.level ?? `GL ${user.level}`)
+      : undefined;
+  const postingLocation =
+    describePostingLocation(user, genericData) || user.station;
+  const zoneName = genericData?.zones?.find(
+    (zone) => zone.id === Number(user.zone_id),
+  )?.zone;
+
+  // Service progress from first appointment to the actual retirement date. The server
+  // retires staff at 35 years of service or age 65, whichever comes first, so the
+  // length of service differs from person to person.
   const retirementInfo = user.retirement_time_remaining;
-  const totalYears = 35; // Assuming 35 years of service
-  const yearsServed = retirementInfo ? totalYears - retirementInfo.years : 0;
-  const progressPercent = retirementInfo
-    ? Math.min(100, Math.max(0, (yearsServed / totalYears) * 100))
-    : 0;
+  // Read the clock once per mount (render must stay pure)
+  const [now] = useState(() => Date.now());
+  const progressPercent = (() => {
+    if (!retirementInfo || !user.date_of_first_appointment || !user.retirement_date_formatted) {
+      return 0;
+    }
+    const start = new Date(user.date_of_first_appointment).getTime();
+    const end = new Date(user.retirement_date_formatted).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0;
+    return Math.min(100, Math.max(0, ((now - start) / (end - start)) * 100));
+  })();
 
   return (
     <div className="space-y-6">
@@ -120,7 +158,7 @@ const StaffProfile = ({ user }: { user: StaffUser }) => {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
           <p className="text-2xl font-bold text-slate-900">
-            {user.level ?? "-"}
+            {levelLabel ?? "-"}
           </p>
           <p className="text-xs text-slate-500 mt-1">Current Level</p>
         </div>
@@ -178,7 +216,8 @@ const StaffProfile = ({ user }: { user: StaffUser }) => {
             <InfoItem
               icon={MapPin}
               label="State of Origin"
-              value={getStateName(user.state_of_origin, genericData?.states)}
+              value={getStateName(user.state_of_origin, states)}
+              isLoading={lookupsLoading && !!user.state_of_origin}
             />
             <InfoItem
               icon={Building2}
@@ -206,11 +245,12 @@ const StaffProfile = ({ user }: { user: StaffUser }) => {
             <InfoItem icon={Briefcase} label="Duty" value={user.duty} />
             <InfoItem
               icon={Tag}
-              label="Statuses"
+              label="Status"
               value={getStaffStatusName(
                 user.staff_status_id,
                 genericData?.statuses,
               )}
+              isLoading={lookupsLoading && !!user.staff_status_id}
             />
             <InfoItem
               icon={Briefcase}
@@ -219,6 +259,7 @@ const StaffProfile = ({ user }: { user: StaffUser }) => {
                 user.work_distribution_id,
                 genericData?.work_distributions,
               )}
+              isLoading={lookupsLoading && !!user.work_distribution_id}
             />
             <InfoItem
               icon={Landmark}
@@ -227,14 +268,7 @@ const StaffProfile = ({ user }: { user: StaffUser }) => {
                 user.directorate_id,
                 genericData?.directorates,
               )}
-            />
-            <InfoItem
-              icon={GraduationCap}
-              label="Training Institute"
-              value={getTrainingInstituteName(
-                user.training_institute_id,
-                genericData?.training_institutes,
-              )}
+              isLoading={lookupsLoading && !!user.directorate_id}
             />
           </div>
         </ProfileCard>
@@ -252,7 +286,12 @@ const StaffProfile = ({ user }: { user: StaffUser }) => {
               label="Present Rank"
               value={user.present_rank_name}
             />
-            <InfoItem icon={GraduationCap} label="Level" value={user.level} />
+            <InfoItem
+              icon={GraduationCap}
+              label="Level"
+              value={levelLabel}
+              isLoading={lookupsLoading && user.level != null}
+            />
             <InfoItem icon={GraduationCap} label="Step" value={user.step} />
           </div>
         </ProfileCard>
@@ -262,24 +301,29 @@ const StaffProfile = ({ user }: { user: StaffUser }) => {
           <div className="space-y-4">
             <InfoItem
               icon={MapPin}
-              label="Assigned State"
-              value={getStateName(user.assigned_state, genericData?.states)}
-            />
-            <InfoItem icon={Building2} label="Station" value={user.station} />
-            <InfoItem
-              icon={Building2}
-              label="Prison"
-              value={getPrisonName(user.prison, genericData?.prisons)}
+              label="Posted To"
+              value={
+                user.posting_category
+                  ? POSTING_CATEGORY_LABELS[user.posting_category]
+                  : undefined
+              }
             />
             <InfoItem
               icon={Building2}
-              label="Present Command"
-              value={getStateName(user.present_command, genericData?.states)}
+              label="Current Posting"
+              value={postingLocation}
+            />
+            <InfoItem
+              icon={MapPin}
+              label="Zone"
+              value={zoneName ? `Zone ${zoneName}` : undefined}
+              isLoading={lookupsLoading && !!user.zone_id}
             />
             <InfoItem
               icon={Building2}
-              label="Initial Command"
-              value={getStateName(user.initial_command, genericData?.states)}
+              label="Posting State"
+              value={getStateName(user.posting_state_id, states)}
+              isLoading={lookupsLoading && !!user.posting_state_id}
             />
           </div>
         </ProfileCard>
@@ -299,7 +343,7 @@ const StaffProfile = ({ user }: { user: StaffUser }) => {
             />
             <InfoItem
               icon={Calendar}
-              label="Command Post Date"
+              label="Posting Date"
               value={formatDate(user.command_post_date)}
             />
           </div>
@@ -398,6 +442,7 @@ const StaffProfile = ({ user }: { user: StaffUser }) => {
 
 // Admin profile component
 const AdminProfile = ({ user }: { user: AdminUser }) => {
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const formatDate = (dateString: string | null | undefined) => {
     if (!dateString) return "-";
     return new Date(dateString).toLocaleDateString("en-US", {
@@ -474,6 +519,24 @@ const AdminProfile = ({ user }: { user: AdminUser }) => {
           </div>
         </ProfileCard>
       </div>
+
+      {/* Security */}
+      <ProfileCard title="Security" icon={KeyRound}>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-slate-600">
+            Change the password you use to sign in.
+          </p>
+          <Button variant="outline" onClick={() => setIsPasswordModalOpen(true)}>
+            <KeyRound className="w-4 h-4 mr-2" />
+            Change Password
+          </Button>
+        </div>
+      </ProfileCard>
+
+      <AdminChangePasswordModal
+        isOpen={isPasswordModalOpen}
+        onClose={() => setIsPasswordModalOpen(false)}
+      />
     </div>
   );
 };
@@ -528,7 +591,10 @@ const Profile = () => {
   }
 
   const isStaff = isStaffUser(user);
-  const photoUrl = isStaff && user.photo ? getFileUrl(user.photo, user.updated_at) : null;
+  const photoUrl =
+    isStaff && user.photo
+      ? getPhotoThumbUrl(user.photo, user.updated_at, 256)
+      : null;
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -592,10 +658,6 @@ const Profile = () => {
                   </span>
                 </div>
               )}
-              {/* Status indicator */}
-              <div className="absolute -bottom-1 -right-1 p-1.5 bg-white rounded-full shadow-lg">
-                <div className="w-4 h-4 rounded-full bg-emerald-500" />
-              </div>
             </div>
 
             {/* User info */}

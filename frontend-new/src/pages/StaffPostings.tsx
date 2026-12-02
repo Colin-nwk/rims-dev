@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { Plus, RefreshCw, Trash2 } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { Plus, RefreshCw } from "lucide-react";
 import { toast } from "react-toastify";
+import type { SortingState, Updater } from "@tanstack/react-table";
 import {
   StaffPostingCompleteModal,
   StaffPostingDeleteModal,
@@ -9,12 +10,15 @@ import {
   StaffPostingsTable,
 } from "@/components/staff-postings";
 import { Button } from "@/components/ui/button";
+import { ListErrorState } from "@/components/ui/ListErrorState";
 import { Pagination } from "@/components/ui/pagination";
+import { getErrorMessage } from "@/lib/api/errors";
 import {
   type CompleteStaffPostingDTO,
   type CreateStaffPostingDTO,
   type StaffPosting,
   type StaffPostingFilters,
+  type StaffPostingSortField,
   type UpdateStaffPostingDTO,
   useCompleteStaffPosting,
   useCreateStaffPosting,
@@ -28,7 +32,8 @@ export function StaffPostingsPage() {
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10);
   const [filters, setFilters] = useState<StaffPostingFilters>({});
-  const [selectedRows, setSelectedRows] = useState<number[]>([]);
+  // Server-side sort; column ids are API sort fields. Empty = API default (newest first).
+  const [sorting, setSorting] = useState<SortingState>([]);
   const [selectedPosting, setSelectedPosting] = useState<StaffPosting | null>(
     null,
   );
@@ -36,10 +41,19 @@ export function StaffPostingsPage() {
   const [isCompleteModalOpen, setIsCompleteModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
 
-  const { data, isLoading, isFetching, refetch } = useStaffPostings(
-    { page, per_page: perPage },
-    filters,
+  const sortParams = useMemo<Pick<StaffPostingFilters, "sort" | "sort_dir">>(
+    () =>
+      sorting[0]
+        ? {
+            sort: sorting[0].id as StaffPostingSortField,
+            sort_dir: sorting[0].desc ? "desc" : "asc",
+          }
+        : {},
+    [sorting],
   );
+
+  const { data, isLoading, isFetching, isError, error, refetch } =
+    useStaffPostings({ page, per_page: perPage }, { ...filters, ...sortParams });
 
   const createPosting = useCreateStaffPosting();
   const updatePosting = useUpdateStaffPosting();
@@ -64,101 +78,86 @@ export function StaffPostingsPage() {
     setPage(nextPage);
   }
 
+  const handleSortingChange = useCallback(
+    (updater: Updater<SortingState>) => {
+      setSorting((prev) =>
+        typeof updater === "function" ? updater(prev) : updater,
+      );
+      setPage(1);
+    },
+    [],
+  );
+
   function handleCreate() {
     setSelectedPosting(null);
     setIsFormModalOpen(true);
   }
 
-  function handleEdit(posting: StaffPosting) {
+  const handleEdit = useCallback((posting: StaffPosting) => {
     setSelectedPosting(posting);
     setIsFormModalOpen(true);
-  }
+  }, []);
 
-  function handleComplete(posting: StaffPosting) {
+  const handleComplete = useCallback((posting: StaffPosting) => {
     setSelectedPosting(posting);
     setIsCompleteModalOpen(true);
-  }
+  }, []);
 
-  function handleDelete(posting: StaffPosting) {
+  const handleDelete = useCallback((posting: StaffPosting) => {
     setSelectedPosting(posting);
     setIsDeleteModalOpen(true);
+  }, []);
+
+  function closeFormModal() {
+    setIsFormModalOpen(false);
+    setSelectedPosting(null);
   }
 
-  function handleFormSubmit(
+  function closeCompleteModal() {
+    setIsCompleteModalOpen(false);
+    setSelectedPosting(null);
+  }
+
+  /** Errors propagate to the modal, which shows them on the fields and toasts. */
+  async function handleFormSubmit(
     formData: CreateStaffPostingDTO | UpdateStaffPostingDTO,
     postingId?: number,
   ) {
     if (postingId) {
-      updatePosting.mutate(
-        {
-          id: postingId,
-          data: formData as UpdateStaffPostingDTO,
-        },
-        {
-          onSuccess: () => {
-            toast.success("Posting update submitted for approval");
-            setIsFormModalOpen(false);
-            setSelectedPosting(null);
-          },
-          onError: (error) => {
-            toast.error(error?.message || "Failed to submit posting update");
-          },
-        },
-      );
-      return;
+      await updatePosting.mutateAsync({
+        id: postingId,
+        data: formData as UpdateStaffPostingDTO,
+      });
+      toast.success("Posting update submitted for approval");
+    } else {
+      await createPosting.mutateAsync(formData as CreateStaffPostingDTO);
+      toast.success("Posting submitted for approval");
     }
-
-    createPosting.mutate(formData as CreateStaffPostingDTO, {
-      onSuccess: () => {
-        toast.success("Posting submitted for approval");
-        setIsFormModalOpen(false);
-        setSelectedPosting(null);
-      },
-      onError: (error) => {
-        toast.error(error?.message || "Failed to submit posting");
-      },
-    });
+    closeFormModal();
   }
 
-  function handleCompleteSubmit(data: CompleteStaffPostingDTO) {
+  /** Errors propagate to the modal, which shows them on the fields and toasts. */
+  async function handleCompleteSubmit(data: CompleteStaffPostingDTO) {
     if (!selectedPosting) return;
-    completePosting.mutate(
-      { id: selectedPosting.id, data },
-      {
-        onSuccess: () => {
-          toast.success("Posting marked as completed");
-          setIsCompleteModalOpen(false);
-          setSelectedPosting(null);
-        },
-        onError: (error) => {
-          toast.error(error?.message || "Failed to complete posting");
-        },
-      },
-    );
+    await completePosting.mutateAsync({ id: selectedPosting.id, data });
+    toast.success("Posting marked as completed");
+    closeCompleteModal();
   }
 
   function handleConfirmDelete() {
     if (!selectedPosting) return;
     deletePosting.mutate(selectedPosting.id, {
       onSuccess: () => {
-        toast.success("Posting deleted successfully");
+        toast.success("Posting deletion submitted for approval");
         setIsDeleteModalOpen(false);
         setSelectedPosting(null);
       },
-      onError: (error) => {
-        toast.error(error?.message || "Failed to delete posting");
+      onError: (deleteError) => {
+        toast.error(
+          getErrorMessage(deleteError, "Failed to submit posting deletion"),
+        );
       },
     });
-  }
-
-  function handleBulkDelete() {
-    if (selectedRows.length === 0) {
-      toast.warning("Please select postings to delete");
-      return;
-    }
-    toast.info(
-      `Bulk delete for ${selectedRows.length} posting(s) is not yet implemented`,
-    );
   }
 
   return (
@@ -225,67 +224,65 @@ export function StaffPostingsPage() {
         onClear={handleClearFilters}
       />
 
-      {selectedRows.length > 0 ? (
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 border rounded-xl bg-ncos-green-50 border-ncos-green-200">
-          <span className="text-sm font-medium text-ncos-green-900">
-            {selectedRows.length} posting(s) selected
-          </span>
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setSelectedRows([])}
-              className="flex-1 sm:flex-none"
-            >
-              Clear Selection
-            </Button>
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={handleBulkDelete}
-              className="flex-1 sm:flex-none"
-            >
-              <Trash2 className="w-4 h-4 mr-1" />
-              Delete Selected
-            </Button>
+      {isError ? (
+        <ListErrorState
+          error={error}
+          onRetry={() => refetch()}
+          isRetrying={isFetching}
+          subject="postings"
+        />
+      ) : (
+        <>
+          {/* Table: dimmed while a new page/filter/sort loads over the previous data */}
+          <div
+            className={`transition-opacity ${
+              isFetching && !isLoading ? "opacity-60" : ""
+            }`}
+            aria-busy={isFetching}
+          >
+            <StaffPostingsTable
+              data={postings}
+              isLoading={isLoading}
+              onEdit={handleEdit}
+              onComplete={handleComplete}
+              onDelete={handleDelete}
+              sorting={sorting}
+              onSortingChange={handleSortingChange}
+            />
           </div>
-        </div>
-      ) : null}
 
-      <StaffPostingsTable
-        data={postings}
-        isLoading={isLoading}
-        onEdit={handleEdit}
-        onComplete={handleComplete}
-        onDelete={handleDelete}
-        selectedRows={selectedRows}
-        onSelectRows={setSelectedRows}
-      />
+          {!isLoading && totalPages > 1 ? (
+            <Pagination
+              currentPage={page}
+              totalPages={totalPages}
+              onPageChange={handlePageChange}
+              isLoading={isFetching}
+            />
+          ) : null}
+        </>
+      )}
 
-      {!isLoading && totalPages > 1 ? (
-        <Pagination
-          currentPage={page}
-          totalPages={totalPages}
-          onPageChange={handlePageChange}
-          isLoading={isFetching}
+      {isFormModalOpen ? (
+        <StaffPostingFormModal
+          key={selectedPosting?.id ?? "new"}
+          isOpen
+          onClose={closeFormModal}
+          onSubmit={handleFormSubmit}
+          posting={selectedPosting}
+          isLoading={createPosting.isPending || updatePosting.isPending}
         />
       ) : null}
 
-      <StaffPostingFormModal
-        isOpen={isFormModalOpen}
-        onClose={() => setIsFormModalOpen(false)}
-        onSubmit={handleFormSubmit}
-        posting={selectedPosting}
-        isLoading={createPosting.isPending || updatePosting.isPending}
-      />
-
-      <StaffPostingCompleteModal
-        isOpen={isCompleteModalOpen}
-        onClose={() => setIsCompleteModalOpen(false)}
-        onSubmit={handleCompleteSubmit}
-        posting={selectedPosting}
-        isLoading={completePosting.isPending}
-      />
+      {isCompleteModalOpen && selectedPosting ? (
+        <StaffPostingCompleteModal
+          key={selectedPosting.id}
+          isOpen
+          onClose={closeCompleteModal}
+          onSubmit={handleCompleteSubmit}
+          posting={selectedPosting}
+          isLoading={completePosting.isPending}
+        />
+      ) : null}
 
       <StaffPostingDeleteModal
         isOpen={isDeleteModalOpen}

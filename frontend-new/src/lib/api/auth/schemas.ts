@@ -51,10 +51,7 @@ export const resetPasswordSchema = z
     email: z.string().email("Enter a valid email address"),
     password: z
       .string({ error: "Password is required" })
-      .min(8, "Password must be at least 8 characters")
-      .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
-      .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-      .regex(/[0-9]/, "Password must contain at least one number"),
+      .min(5, "Password must be at least 5 characters"),
     password_confirmation: z
       .string({ error: "Please confirm your password" })
       .min(1, "Please confirm your password"),
@@ -75,10 +72,7 @@ export const staffResetPasswordSchema = z
       .min(1, "Service number is required"),
     password: z
       .string({ error: "Password is required" })
-      .min(8, "Password must be at least 8 characters")
-      .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
-      .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-      .regex(/[0-9]/, "Password must contain at least one number"),
+      .min(5, "Password must be at least 5 characters"),
     password_confirmation: z
       .string({ error: "Please confirm your password" })
       .min(1, "Please confirm your password"),
@@ -112,7 +106,9 @@ const baseUserSchema = z.object({
 export const staffUserSchema = baseUserSchema.extend({
   service_no: z.string(),
   phone_number: z.string().nullish(),
-  assigned_state: z.string().nullish(),
+  posting_category: z.string().nullish(),
+  posting_state_id: z.number().nullish(),
+  station: z.string().nullish(),
   prison: z.string().nullish(),
   surname: z.string().nullish(),
   first_name: z.string().nullish(),
@@ -126,8 +122,6 @@ export const staffUserSchema = baseUserSchema.extend({
   date_of_first_appointment: z.string().nullish(),
   present_appointment_date: z.string().nullish(),
   command_post_date: z.string().nullish(),
-  initial_command: z.string().nullish(),
-  present_command: z.string().nullish(),
   state_of_origin: z.string().nullish(),
   lga: z.string().nullish(),
   department: z.string().nullish(),
@@ -184,10 +178,7 @@ export const setPasswordSchema = z
     ippis: z.string(),
     password: z
       .string({ error: "Password is required" })
-      .min(8, "Password must be at least 8 characters")
-      .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
-      .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-      .regex(/[0-9]/, "Password must contain at least one number"),
+      .min(5, "Password must be at least 5 characters"),
     password_confirmation: z
       .string({ error: "Please confirm your password" })
       .min(1, "Please confirm your password"),

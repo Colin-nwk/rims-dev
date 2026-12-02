@@ -44,7 +44,7 @@ class StaffReportScopeResolver
             }
             if ($scope['state_ids'] !== []) {
                 $method = $hasScope ? 'orWhereIn' : 'whereIn';
-                $scoped->{$method}('staff.assigned_state', $scope['state_ids']);
+                $scoped->{$method}('staff.posting_state_id', $scope['state_ids']);
                 $hasScope = true;
             }
             if ($scope['zone_ids'] !== []) {

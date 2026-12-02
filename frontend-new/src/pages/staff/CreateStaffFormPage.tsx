@@ -1,8 +1,17 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Formik, Form, FormikProps } from "formik";
+import {
+  Formik,
+  Form,
+  type FormikProps,
+  type FormikHelpers,
+  type FormikErrors,
+} from "formik";
 import { toast } from "react-toastify";
 import { z } from "zod";
+import { applyServerFieldErrors, getErrorMessage } from "@/lib/api/errors";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
+import { DirtyReporter } from "@/components/ui/DirtyReporter";
 import {
   ChevronLeft,
   ChevronRight,
@@ -22,12 +31,18 @@ import { useCreateStaff, CreateStaffDTO, sexOptions } from "@/lib/api/staff";
 import { getFileUrl, useGenericData } from "@/lib/api";
 import { ROUTES } from "@/routes/constants";
 import {
+  PostingLocationFields,
+} from "@/components/staff/PostingLocationFields";
+import {
+  describePostingLocation,
+  validatePostingLocation,
+  POSTING_LOCATION_FIELDS,
+  type PostingCategory,
+} from "@/lib/helpers/postingLocation";
+import {
   getDirectorateName,
-  getPrisonName,
   getRankName,
   getStaffStatusName,
-  getStateName,
-  getTrainingInstituteName,
   getWorkDistributionName,
 } from "@/lib/helpers/genericDataHelpers";
 
@@ -48,7 +63,7 @@ interface CreateStaffFormValues {
   department: string;
   duty: string;
   work_distribution_id?: number;
-  training_institute_id?: number;
+  training_institute_id: number | "";
   directorate_id?: number;
   staff_status_id?: number;
   present_rank: string;
@@ -61,10 +76,10 @@ interface CreateStaffFormValues {
   // Posting
   state_of_origin: string;
   lga: string;
-  assigned_state: string;
-  prison: string;
-  initial_command: string;
-  present_command: string;
+  posting_category: PostingCategory | "";
+  posting_state_id: number | "";
+  zone_id: number | "";
+  prison: number | "";
   command_post_date: string;
   date_of_first_appointment: string;
   present_appointment_date: string;
@@ -127,7 +142,6 @@ const step2Schema = z.object({
   department: z.string().min(1, "Department is required"),
   duty: z.string().optional(),
   work_distribution_id: z.number().int().optional(),
-  training_institute_id: z.number().int().optional(),
   directorate_id: z.number().int().optional(),
   staff_status_id: z.number().int().optional(),
   present_rank: z.string().min(1, "Present rank is required"),
@@ -141,10 +155,6 @@ const step2Schema = z.object({
 const step3Schema = z.object({
   state_of_origin: z.string().optional(),
   lga: z.string().optional(),
-  assigned_state: z.string().optional(),
-  prison: z.string().optional(),
-  initial_command: z.string().optional(),
-  present_command: z.string().optional(),
   command_post_date: z.string().optional(),
   date_of_first_appointment: z.string().optional(),
   present_appointment_date: z.string().optional(),
@@ -157,6 +167,14 @@ const step4Schema = z.object({
 });
 
 const stepSchemas = [step1Schema, step2Schema, step3Schema, step4Schema];
+
+/** Index of the step that holds a field, to jump to it when the server rejects it. */
+const stepForField = (field: string): number => {
+  const top = field.split(".")[0];
+  if ((POSTING_LOCATION_FIELDS as readonly string[]).includes(top)) return 2;
+  const index = stepSchemas.findIndex((schema) => top in schema.shape);
+  return index === -1 ? 0 : index;
+};
 
 // Select component
 const Select: React.FC<
@@ -592,27 +610,6 @@ const OfficialInfoStep: React.FC<{
           ))}
         </Select>
         <Select
-          label="Training Institute"
-          name="training_institute_id"
-          value={values.training_institute_id ?? ""}
-          onChange={(e) => {
-            const val = e.target.value;
-            setFieldValue(
-              "training_institute_id",
-              val === "" ? undefined : Number(val),
-            );
-          }}
-          onBlur={handleBlur}
-          disabled={isLoadingGeneric}
-        >
-          <option value="">Not specified</option>
-          {genericData?.training_institutes?.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </Select>
-        <Select
           label="Directorate"
           name="directorate_id"
           value={values.directorate_id ?? ""}
@@ -739,7 +736,8 @@ const PostingOriginStep: React.FC<{
   genericData: ReturnType<typeof useGenericData>["data"];
   isLoadingGeneric: boolean;
 }> = ({ formik, genericData, isLoadingGeneric }) => {
-  const { values, errors, touched, handleChange, handleBlur } = formik;
+  const { values, errors, touched, handleChange, handleBlur, setFieldValue } =
+    formik;
 
   // Filter LGAs based on selected state_of_origin
   const filteredLGAs = React.useMemo(() => {
@@ -757,17 +755,6 @@ const PostingOriginStep: React.FC<{
     return lgas.filter((lga) => lga.state_id === selectedState.id);
   }, [genericData, values.state_of_origin]);
 
-  // Filter prisons based on selected assigned_state (now an ID)
-  const filteredPrisons = React.useMemo(() => {
-    const prisons = genericData?.prisons;
-
-    if (!prisons) return [];
-    if (!values.assigned_state) return prisons;
-
-    // assigned_state is now an ID, so compare directly
-    const stateId = Number(values.assigned_state);
-    return prisons.filter((prison) => prison.state_id === stateId);
-  }, [genericData, values.assigned_state]);
 
   return (
     <div className="space-y-6">
@@ -814,81 +801,19 @@ const PostingOriginStep: React.FC<{
       <div className="pb-2 border-b border-slate-200 pt-4">
         <h4 className="font-medium text-slate-900">Current Posting</h4>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <Select
-          label="Assigned State"
-          name="assigned_state"
-          value={values.assigned_state}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          error={touched.assigned_state ? errors.assigned_state : undefined}
-          disabled={isLoadingGeneric}
-        >
-          <option value="">Select State</option>
-          {genericData?.states?.map((state) => (
-            <option key={state.id} value={state.id}>
-              {state.state}
-            </option>
-          ))}
-        </Select>
-        <Select
-          label="Custodial Center"
-          name="prison"
-          value={values.prison}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          error={touched.prison ? errors.prison : undefined}
-          disabled={isLoadingGeneric || !values.assigned_state}
-        >
-          <option value="">
-            {values.assigned_state ? "Select Center" : "Select State First"}
-          </option>
-          {filteredPrisons.map((prison) => (
-            <option key={prison.id} value={prison.id}>
-              {prison.prison_name}
-            </option>
-          ))}
-        </Select>
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <Select
-          label="Initial Command"
-          name="initial_command"
-          value={values.initial_command}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          error={touched.initial_command ? errors.initial_command : undefined}
-          disabled={isLoadingGeneric}
-        >
-          <option value="">Select Command</option>
-          {genericData?.states?.map((state) => (
-            <option key={state.id} value={state.id}>
-              {state.state}
-            </option>
-          ))}
-        </Select>
-        <Select
-          label="Present Command"
-          name="present_command"
-          value={values.present_command}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          error={touched.present_command ? errors.present_command : undefined}
-          disabled={isLoadingGeneric}
-        >
-          <option value="">Select Command</option>
-          {genericData?.states?.map((state) => (
-            <option key={state.id} value={state.id}>
-              {state.state}
-            </option>
-          ))}
-        </Select>
-      </div>
+      <PostingLocationFields
+        values={values as unknown as Record<string, unknown>}
+        setFieldValue={(field, value) => setFieldValue(field, value)}
+        errors={errors as Record<string, unknown>}
+        genericData={genericData}
+        disabled={isLoadingGeneric}
+        dateField="command_post_date"
+      />
 
       <div className="pb-2 border-b border-slate-200 pt-4">
         <h4 className="font-medium text-slate-900">Important Dates</h4>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Input
           label="First Appointment Date"
           name="date_of_first_appointment"
@@ -913,17 +838,6 @@ const PostingOriginStep: React.FC<{
             touched.present_appointment_date
               ? errors.present_appointment_date
               : undefined
-          }
-        />
-        <Input
-          label="Command Post Date"
-          name="command_post_date"
-          type="date"
-          value={values.command_post_date}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          error={
-            touched.command_post_date ? errors.command_post_date : undefined
           }
         />
       </div>
@@ -982,17 +896,6 @@ const ReviewStep: React.FC<{
                 ) || "Not provided"}
               </p>
             </div>
-            <div>
-              <p className="text-xs font-medium text-emerald-600 uppercase tracking-wide">
-                Training Institute
-              </p>
-              <p className="text-slate-900 font-medium">
-                {getTrainingInstituteName(
-                  values.training_institute_id,
-                  genericData?.training_institutes,
-                ) || "Not provided"}
-              </p>
-            </div>
           </div>
           <div className="space-y-3">
             <div>
@@ -1028,19 +931,10 @@ const ReviewStep: React.FC<{
             </div>
             <div>
               <p className="text-xs font-medium text-emerald-600 uppercase tracking-wide">
-                Assigned State
+                Current Posting
               </p>
               <p className="text-slate-900 font-medium">
-                {getStateName(values.assigned_state, genericData?.states) ||
-                  "Not provided"}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs font-medium text-emerald-600 uppercase tracking-wide">
-                Custodial Center
-              </p>
-              <p className="text-slate-900 font-medium">
-                {getPrisonName(values.prison, genericData?.prisons) ||
+                {describePostingLocation(values, genericData) ||
                   "Not provided"}
               </p>
             </div>
@@ -1101,6 +995,7 @@ const CreateStaffFormPage: React.FC = () => {
 
   const { data: genericData, isLoading: isLoadingGeneric } = useGenericData();
   const createStaff = useCreateStaff();
+  const { setIsDirty, confirmLeave } = useUnsavedChangesGuard();
 
   const initialValues: CreateStaffFormValues = {
     surname: "",
@@ -1115,7 +1010,7 @@ const CreateStaffFormPage: React.FC = () => {
     department: "",
     duty: "",
     work_distribution_id: undefined,
-    training_institute_id: undefined,
+    training_institute_id: "",
     directorate_id: undefined,
     staff_status_id: undefined,
     present_rank: "",
@@ -1126,10 +1021,10 @@ const CreateStaffFormPage: React.FC = () => {
     file_no: "",
     state_of_origin: "",
     lga: "",
-    assigned_state: "",
+    posting_category: "",
+    posting_state_id: "",
+    zone_id: "",
     prison: "",
-    initial_command: "",
-    present_command: "",
     command_post_date: "",
     date_of_first_appointment: "",
     present_appointment_date: "",
@@ -1138,33 +1033,73 @@ const CreateStaffFormPage: React.FC = () => {
     description: "",
   };
 
-  // Validate current step
-  const validateStep = (values: CreateStaffFormValues): string[] => {
-    const schema = stepSchemas[currentStep];
-    try {
-      schema.parse(values);
-      return [];
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        return error.issues.map((e) => e.message);
+  // Validate current step: every problem field -> its message
+  const validateStep = (
+    values: CreateStaffFormValues,
+  ): Record<string, string> => {
+    const errors: Record<string, string> = {};
+    const result = stepSchemas[currentStep].safeParse(values);
+
+    if (!result.success) {
+      result.error.issues.forEach((issue) => {
+        const field = String(issue.path[0] ?? "");
+        if (field && !errors[field]) errors[field] = issue.message;
+      });
+      if (Object.keys(errors).length === 0) {
+        errors.form = "Validation failed";
       }
-      return ["Validation failed"];
     }
+
+    if (currentStep === 2) {
+      Object.assign(
+        errors,
+        validatePostingLocation(
+          values as unknown as Record<string, unknown>,
+          "command_post_date",
+        ),
+      );
+    }
+
+    return errors;
+  };
+
+  const focusField = (field: string) => {
+    // Wait for the inline errors to render, then bring the first problem into view
+    setTimeout(() => {
+      const element = document.querySelector<HTMLElement>(
+        `[name="${field}"]`,
+      );
+      element?.scrollIntoView({ behavior: "smooth", block: "center" });
+      element?.focus({ preventScroll: true });
+    }, 50);
   };
 
   // Handle next step - explicitly prevent any form submission
   const handleNext = (
     e: React.MouseEvent<HTMLButtonElement>,
-    values: CreateStaffFormValues,
+    formik: FormikProps<CreateStaffFormValues>,
   ) => {
     e.preventDefault();
     e.stopPropagation();
 
-    const errors = validateStep(values);
-    if (errors.length > 0) {
-      toast.error(errors[0]);
+    const errors = validateStep(formik.values);
+    const fields = Object.keys(errors);
+    if (fields.length > 0) {
+      // Show every problem inline instead of one at a time
+      formik.setErrors(errors as FormikErrors<CreateStaffFormValues>);
+      formik.setTouched(
+        Object.fromEntries(fields.map((field) => [field, true])),
+        false,
+      );
+      toast.error(
+        fields.length === 1
+          ? errors[fields[0]]
+          : `Please fix the ${fields.length} highlighted fields to continue.`,
+      );
+      focusField(fields[0]);
       return;
     }
+    formik.setErrors({});
     setCompletedSteps((prev) => new Set([...prev, currentStep]));
     setCurrentStep((prev) => Math.min(prev + 1, steps.length - 1));
   };
@@ -1177,19 +1112,41 @@ const CreateStaffFormPage: React.FC = () => {
   };
 
   // Handle form submission
-  const handleSubmit = async (values: CreateStaffFormValues) => {
+  const handleSubmit = async (
+    values: CreateStaffFormValues,
+    helpers: FormikHelpers<CreateStaffFormValues>,
+  ) => {
     try {
       const submitData: CreateStaffDTO = {
         ...values,
+        training_institute_id: values.training_institute_id || undefined,
+        posting_category: values.posting_category || undefined,
+        posting_state_id: values.posting_state_id || undefined,
+        zone_id: values.zone_id || undefined,
+        prison: values.prison || undefined,
         photo: values.photo instanceof File ? values.photo : undefined,
       };
       await createStaff.mutateAsync(submitData);
       toast.success("Staff creation request submitted successfully!");
+      // Submitted: nothing left unsaved, so leaving must not prompt
+      setIsDirty(false);
       navigate(ROUTES.STAFF_DIRECTORY);
     } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : "An error occurred";
-      toast.error(message);
+      // Put the server's field errors on the fields and jump to the step that has them
+      const failedFields = applyServerFieldErrors(error, helpers);
+      if (failedFields.length > 0) {
+        setCurrentStep(stepForField(failedFields[0]));
+        focusField(failedFields[0]);
+        toast.error(
+          failedFields.length > 1
+            ? `${getErrorMessage(error)} (${failedFields.length} fields need attention)`
+            : getErrorMessage(error),
+        );
+      } else {
+        toast.error(
+          getErrorMessage(error, "We could not submit this staff record."),
+        );
+      }
     }
   };
 
@@ -1199,7 +1156,9 @@ const CreateStaffFormPage: React.FC = () => {
         {/* Header */}
         <div className="mb-8">
           <button
-            onClick={() => navigate(ROUTES.STAFF_DIRECTORY)}
+            onClick={() => {
+              if (confirmLeave()) navigate(ROUTES.STAFF_DIRECTORY);
+            }}
             className="flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-emerald-600 transition-colors mb-4"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -1235,6 +1194,7 @@ const CreateStaffFormPage: React.FC = () => {
             >
               {(formik) => (
                 <Form>
+                  <DirtyReporter dirty={formik.dirty} onChange={setIsDirty} />
                   <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
                     {/* Step Header */}
                     <div className="px-6 py-4 bg-linear-to-r from-emerald-600 to-teal-600">
@@ -1293,7 +1253,7 @@ const CreateStaffFormPage: React.FC = () => {
                       {currentStep < steps.length - 1 ? (
                         <Button
                           type="button"
-                          onClick={(e) => handleNext(e, formik.values)}
+                          onClick={(e) => handleNext(e, formik)}
                           className="gap-2 bg-emerald-600 hover:bg-emerald-700"
                         >
                           Next Step

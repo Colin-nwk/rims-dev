@@ -12,6 +12,9 @@ php artisan view:clear
 echo "Running database migrations..."
 php artisan migrate --force --no-interaction
 
+echo "Syncing permissions..."
+php artisan permissions:sync
+
 echo "Clearing cache after migrations..."
 php artisan cache:clear
 

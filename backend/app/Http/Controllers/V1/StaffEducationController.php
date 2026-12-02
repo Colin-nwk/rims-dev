@@ -5,14 +5,15 @@ namespace App\Http\Controllers\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreStaffEducationRequest;
 use App\Http\Requests\UpdateStaffEducationRequest;
+use App\Models\Staff;
 use App\Models\StaffEducation;
 use App\Services\ChangeRequestService;
 use App\Services\StaffEducationService;
+use App\Support\ListPageSize;
 use App\Traits\ApiResponseTrait;
 use App\Traits\FileUploadTrait;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 
 class StaffEducationController extends Controller
 {
@@ -46,89 +47,123 @@ class StaffEducationController extends Controller
         return null;
     }
 
+    /**
+     * Constrain qualifications to staff whose current posting matches the location filters.
+     */
+    private function applyStaffLocationFilters($query, Request $request): void
+    {
+        $constraints = [
+            'posting_category' => fn ($q, $v) => (new Staff)->filterPostingCategory($q, $v),
+            'posting_state_id' => fn ($q, $v) => (new Staff)->filterPostingStateId($q, $v),
+            'prison' => fn ($q, $v) => (new Staff)->filterPrison($q, $v),
+            'zone_id' => fn ($q, $v) => $q->where('zone_id', (int) $v),
+            'training_institute_id' => fn ($q, $v) => $q->where('training_institute_id', (int) $v),
+        ];
+
+        foreach ($constraints as $key => $constraint) {
+            $value = $request->input($key);
+            if ($value === null || $value === '') {
+                continue;
+            }
+
+            $query->whereHas('staff', fn ($staffQuery) => $constraint($staffQuery, $value));
+        }
+    }
+
+    /**
+     * Columns the qualifications list may be sorted by.
+     *
+     * @var list<string>
+     */
+    private const SORTABLE = ['start_date', 'end_date', 'institution', 'course', 'type', 'created_at'];
+
     public function index(Request $request): JsonResponse
     {
-        // Skip authorization for staff users (they can only see their own records anyway)
-        if (! $this->isStaffUser()) {
+        $isStaffUser = $this->isStaffUser();
+
+        if (! $isStaffUser) {
             $this->authorize('staff-education.view');
         }
 
-        $query = StaffEducation::with(['staff.presentRank', 'staff.initialRank']);
+        // Staff see only their own rows and the table has no staff column, so skip the staff load
+        $query = $isStaffUser
+            ? StaffEducation::query()->where('service_no', $this->getStaffServiceNo())
+            : StaffEducation::with(Staff::listRowRelation());
 
-        // Staff users can only view their own records
-        if ($this->isStaffUser()) {
-            $query->where('service_no', $this->getStaffServiceNo());
-        }
-
-        // Filter by service number
-        if ($request->has('service_no')) {
-            $query->where('service_no', $request->service_no);
+        if (! $isStaffUser && $request->filled('service_no')) {
+            $query->where('service_no', $request->input('service_no'));
         }
 
-        // Filter by institution (partial match)
-        if ($request->has('institution')) {
-            $query->where('institution', 'like', '%'.$request->institution.'%');
+        if ($request->filled('institution')) {
+            $query->where('institution', 'like', $this->likeTerm($request->input('institution')));
         }
 
-        // Filter by course (partial match)
-        if ($request->has('course')) {
-            $query->where('course', 'like', '%'.$request->course.'%');
+        if ($request->filled('course')) {
+            $query->where('course', 'like', $this->likeTerm($request->input('course')));
         }
 
-        // Filter by education type
-        if ($request->has('type')) {
-            $query->where('type', $request->type);
+        if ($request->filled('type')) {
+            $query->where('type', $request->input('type'));
         }
 
-        // Filter by start date range
-        if ($request->has('start_date_from')) {
-            $query->where('start_date', '>=', $request->start_date_from);
-        }
-        if ($request->has('start_date_to')) {
-            $query->where('start_date', '<=', $request->start_date_to);
-        }
-
-        // Filter by end date range
-        if ($request->has('end_date_from')) {
-            $query->where('end_date', '>=', $request->end_date_from);
-        }
-        if ($request->has('end_date_to')) {
-            $query->where('end_date', '<=', $request->end_date_to);
+        foreach (['start_date' => 'start_date', 'end_date' => 'end_date'] as $prefix => $column) {
+            if ($request->filled("{$prefix}_from")) {
+                $query->where($column, '>=', $request->input("{$prefix}_from"));
+            }
+            if ($request->filled("{$prefix}_to")) {
+                $query->where($column, '<=', $request->input("{$prefix}_to"));
+            }
         }
 
-        // Search across institution and course
-        if ($request->has('search')) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
-                $q->where('institution', 'like', '%'.$search.'%')
-                    ->orWhere('course', 'like', '%'.$search.'%');
+        // Filter by the staff member's current posting (same keys as the staff directory)
+        $this->applyStaffLocationFilters($query, $request);
+
+        // Search across institution, course, service number and staff name
+        if ($request->filled('search')) {
+            $term = $this->likeTerm((string) $request->input('search'));
+            $query->where(function ($q) use ($term) {
+                $q->where('institution', 'like', $term)
+                    ->orWhere('course', 'like', $term)
+                    ->orWhere('service_no', 'like', $term)
+                    ->orWhereHas('staff', function ($staffQuery) use ($term) {
+                        $staffQuery->where(fn ($inner) => $inner->where('surname', 'like', $term)->orWhere('first_name', 'like', $term));
+                    });
             });
         }
 
-        // Calculate stats for all records (before pagination)
-        $statsQuery = clone $query;
-        $withCertificate = (clone $statsQuery)->whereNotNull('url')->where('url', '!=', '')->count();
-        $withoutCertificate = (clone $statsQuery)->where(function ($q) {
-            $q->whereNull('url')->orWhere('url', '');
-        })->count();
+        // Both certificate counts in one query over the same filters
+        $stats = (clone $query)
+            ->setEagerLoads([])
+            ->selectRaw("count(*) as total, sum(case when url is not null and url <> '' then 1 else 0 end) as with_certificate")
+            ->first();
+        $total = (int) ($stats->total ?? 0);
+        $withCertificate = (int) ($stats->with_certificate ?? 0);
 
-        // Sorting
-        $sortField = $request->get('sort_by', 'start_date');
-        $sortDirection = $request->get('sort_direction', 'desc');
-        $query->orderBy($sortField, $sortDirection);
+        $sortField = in_array($request->input('sort_by'), self::SORTABLE, true) ? $request->input('sort_by') : 'start_date';
+        $sortDirection = strtolower((string) $request->input('sort_direction', 'desc')) === 'asc' ? 'asc' : 'desc';
+        $query->orderBy($sortField, $sortDirection)->orderByDesc('id');
 
-        // Pagination
-        $perPage = $request->get('per_page', 15);
-        $educations = $query->paginate($perPage);
+        $educations = $query->paginate(ListPageSize::from($request->all()));
 
-        // Add stats to the response
+        if (! $isStaffUser) {
+            Staff::trimListRowAppends($educations->getCollection());
+        }
+
         $response = $educations->toArray();
         $response['stats'] = [
             'with_certificate' => $withCertificate,
-            'without_certificate' => $withoutCertificate,
+            'without_certificate' => $total - $withCertificate,
         ];
 
         return $this->collectionResponse($response);
+    }
+
+    /**
+     * Contains-match pattern with the user's % and _ treated literally.
+     */
+    private function likeTerm(string $value): string
+    {
+        return '%'.addcslashes($value, '%_\\').'%';
     }
 
     public function store(StoreStaffEducationRequest $request): JsonResponse
@@ -138,6 +173,8 @@ class StaffEducationController extends Controller
             $this->authorize('staff-education.create');
         }
 
+        $storedPath = null;
+
         try {
             $data = $request->validated();
 
@@ -146,15 +183,14 @@ class StaffEducationController extends Controller
                 $data['service_no'] = $this->getStaffServiceNo();
             }
 
-            // Handle file upload for certificate/document
             if ($request->hasFile('url')) {
-                $file = $request->file('url');
-                $serviceNo = $data['service_no'];
                 $type = $data['type'] ?? 'certificate';
-                $timestamp = now()->timestamp;
-                $filename = "{$serviceNo}_education_{$type}_{$timestamp}.{$file->getClientOriginalExtension()}";
-                $path = $this->uploadFile($file, 'staff/education', 'public', $filename);
-                $data['url'] = $path;
+                $storedPath = $this->storeUploadOrFail(
+                    $request->file('url'),
+                    'staff/education',
+                    "{$data['service_no']}_education_{$type}_".now()->timestamp
+                )['path'];
+                $data['url'] = $storedPath;
             }
 
             // Submit change request for approval
@@ -168,7 +204,9 @@ class StaffEducationController extends Controller
 
             return $this->successResponse($changeRequest, 'Education record submitted for approval.', 201);
         } catch (\Exception $e) {
-            return $this->errorResponse('Failed to submit education record: '.$e->getMessage(), 500);
+            $this->discardStoredUpload($storedPath);
+
+            return $this->exceptionResponse($e, 'We could not submit this qualification. Please try again.');
         }
     }
 
@@ -197,6 +235,8 @@ class StaffEducationController extends Controller
             $this->authorize('staff-education.edit');
         }
 
+        $storedPath = null;
+
         try {
             $data = $request->validated();
 
@@ -205,15 +245,15 @@ class StaffEducationController extends Controller
                 unset($data['service_no']);
             }
 
-            // Handle file upload for certificate/document
             if ($request->hasFile('url')) {
-                $file = $request->file('url');
                 $serviceNo = $data['service_no'] ?? $staffEducation->service_no;
                 $type = $data['type'] ?? $staffEducation->type;
-                $timestamp = now()->timestamp;
-                $filename = "{$serviceNo}_education_{$type}_{$timestamp}.{$file->getClientOriginalExtension()}";
-                $path = $this->uploadFile($file, 'staff/education', 'public', $filename);
-                $data['url'] = $path;
+                $storedPath = $this->storeUploadOrFail(
+                    $request->file('url'),
+                    'staff/education',
+                    "{$serviceNo}_education_{$type}_".now()->timestamp
+                )['path'];
+                $data['url'] = $storedPath;
             }
 
             // Submit change request for approval
@@ -228,7 +268,9 @@ class StaffEducationController extends Controller
 
             return $this->successResponse($changeRequest, 'Education record update submitted for approval.');
         } catch (\Exception $e) {
-            return $this->errorResponse('Failed to submit education record update: '.$e->getMessage(), 500);
+            $this->discardStoredUpload($storedPath);
+
+            return $this->exceptionResponse($e, 'We could not submit this qualification update. Please try again.');
         }
     }
 
@@ -248,51 +290,7 @@ class StaffEducationController extends Controller
 
             return $this->successResponse(null, 'Education record deleted successfully');
         } catch (\Exception $e) {
-            return $this->errorResponse('Failed to delete education record: '.$e->getMessage(), 500);
-        }
-    }
-
-    /**
-     * View certificate/document inline in browser
-     * Public endpoint for viewing certificates
-     */
-    public function viewCertificate(StaffEducation $staffEducation)
-    {
-        try {
-            // Check if certificate exists
-            if (! $staffEducation->url) {
-                return response()->json(['error' => 'No certificate found'], 404);
-            }
-
-            // Get the file path
-            $filePath = $staffEducation->url;
-
-            // Check if file exists in storage
-            if (! Storage::disk('public')->exists($filePath)) {
-                return response()->json(['error' => 'Certificate file not found'], 404);
-            }
-
-            // Get file contents
-            $file = Storage::disk('public')->get($filePath);
-
-            // Determine proper MIME type for inline viewing based on extension
-            $extension = pathinfo($filePath, PATHINFO_EXTENSION);
-            $contentType = match (strtolower($extension)) {
-                'pdf' => 'application/pdf',
-                'jpg', 'jpeg' => 'image/jpeg',
-                'png' => 'image/png',
-                default => 'application/octet-stream',
-            };
-
-            // Return file response with inline disposition
-            return response($file, 200)
-                ->header('Content-Type', $contentType)
-                ->header('Content-Disposition', 'inline; filename="'.basename($filePath).'"')
-                ->header('Cache-Control', 'public, max-age=31536000')
-                ->header('X-Content-Type-Options', 'nosniff');
-
-        } catch (\Exception $e) {
-            return response()->json(['error' => 'Failed to load certificate: '.$e->getMessage()], 500);
+            return $this->exceptionResponse($e, 'We could not delete this qualification. Please try again.');
         }
     }
 }

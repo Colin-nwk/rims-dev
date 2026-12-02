@@ -1,225 +1,219 @@
-import React, { useState, useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
+import { SearchField } from "@/components/ui/SearchField";
+import { getErrorMessage } from "@/lib/api/errors";
 import { type Role, type Permission, groupPermissions } from "@/lib/api/roles";
-import { Shield, CheckCircle2, Search } from "lucide-react";
-import { Input } from "@/components/ui/input";
+import { CheckCircle2, Shield } from "lucide-react";
 
 interface PermissionsModalProps {
   isOpen: boolean;
   onClose: () => void;
   role: Role | null;
   permissions: Permission[];
-  onSave: (permissionIds: number[]) => void;
+  /** Permissions are still loading or failed to load. */
+  permissionsState?: { isLoading: boolean; error: unknown; onRetry: () => void };
+  /** Resolve on success; reject with the API error. */
+  onSave: (permissionIds: number[]) => Promise<unknown>;
   isLoading?: boolean;
 }
 
+const LEAVE_MESSAGE = "You have unsaved permission changes. Close without saving?";
+
+/** Mount with `key={role.id}` so the selection starts from the role's current permissions. */
 export const PermissionsModal: React.FC<PermissionsModalProps> = ({
   isOpen,
   onClose,
   role,
   permissions,
+  permissionsState,
   onSave,
   isLoading = false,
 }) => {
-  // Initialize from role's permissions - parent uses key prop to reset on role change
-  const [selectedPermissions, setSelectedPermissions] = useState<Set<number>>(
-    () => (role ? new Set(role.permissions.map((p) => p.id)) : new Set()),
-  );
+  const [selected, setSelected] = useState<Set<number>>(() => new Set(role?.permissions.map((p) => p.id) ?? []));
   const [searchTerm, setSearchTerm] = useState("");
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  // Group and filter permissions
   const groupedPermissions = useMemo(() => {
-    let filtered = permissions;
-    if (searchTerm) {
-      const term = searchTerm.toLowerCase();
-      filtered = permissions.filter(
-        (p) =>
-          p.name.toLowerCase().includes(term) ||
-          p.description?.toLowerCase().includes(term) ||
-          p.group?.toLowerCase().includes(term),
-      );
-    }
+    const term = searchTerm.trim().toLowerCase();
+    const filtered = term
+      ? permissions.filter(
+          (p) =>
+            p.name.toLowerCase().includes(term) ||
+            p.description?.toLowerCase().includes(term) ||
+            p.group?.toLowerCase().includes(term),
+        )
+      : permissions;
     return groupPermissions(filtered);
   }, [permissions, searchTerm]);
 
-  const togglePermission = (permId: number) => {
-    setSelectedPermissions((prev) => {
-      const next = new Set(prev);
-      if (next.has(permId)) {
-        next.delete(permId);
+  const changes = useMemo(() => {
+    const original = new Set(role?.permissions.map((p) => p.id) ?? []);
+    let added = 0;
+    let removed = 0;
+    selected.forEach((id) => {
+      if (!original.has(id)) added += 1;
+    });
+    original.forEach((id) => {
+      if (!selected.has(id)) removed += 1;
+    });
+    return { added, removed, any: added + removed > 0 };
+  }, [role, selected]);
+
+  if (!role) return null;
+
+  const toggle = (id: number) =>
+    setSelected((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) {
+        next.delete(id);
       } else {
-        next.add(permId);
+        next.add(id);
       }
       return next;
     });
-  };
 
   const toggleGroup = (groupPerms: Permission[]) => {
-    const groupIds = groupPerms.map((p) => p.id);
-    const allSelected = groupIds.every((id) => selectedPermissions.has(id));
-
-    setSelectedPermissions((prev) => {
-      const next = new Set(prev);
-      if (allSelected) {
-        groupIds.forEach((id) => next.delete(id));
-      } else {
-        groupIds.forEach((id) => next.add(id));
-      }
+    const ids = groupPerms.map((p) => p.id);
+    const allSelected = ids.every((id) => selected.has(id));
+    setSelected((previous) => {
+      const next = new Set(previous);
+      ids.forEach((id) => (allSelected ? next.delete(id) : next.add(id)));
       return next;
     });
-  };
-
-  const handleSave = () => {
-    onSave(Array.from(selectedPermissions));
   };
 
   const handleClose = () => {
-    setSearchTerm("");
+    if (isLoading) return;
+    if (changes.any && !window.confirm(LEAVE_MESSAGE)) return;
     onClose();
   };
 
-  // Check if any changes were made
-  const hasChanges = useMemo(() => {
-    if (!role) return false;
-    const originalIds = new Set(role.permissions.map((p) => p.id));
-    if (originalIds.size !== selectedPermissions.size) return true;
-    for (const id of selectedPermissions) {
-      if (!originalIds.has(id)) return true;
+  const handleSave = async () => {
+    setSaveError(null);
+    try {
+      await onSave(Array.from(selected));
+    } catch (error) {
+      setSaveError(getErrorMessage(error, "Permissions could not be saved. Please try again."));
     }
-    return false;
-  }, [role, selectedPermissions]);
+  };
 
-  if (!role) return null;
+  const loadingPermissions = permissionsState?.isLoading ?? false;
+  const permissionsError = permissionsState?.error;
 
   return (
     <Modal
       isOpen={isOpen}
       onClose={handleClose}
       title={`Permissions: ${role.name}`}
-      description="Select the permissions this role should have"
+      description="Select the permissions this role should have. Changes apply immediately to everyone holding it."
       size="2xl"
       closeOnBackdrop={!isLoading}
       closeOnEscape={!isLoading}
     >
       <div className="space-y-4">
-        {/* Search */}
-        <div className="relative">
-          <Input
-            placeholder="Search permissions..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            icon={<Search className="w-4 h-4" />}
-          />
-        </div>
+        <SearchField
+          id="permissions-search"
+          value={searchTerm}
+          onChange={setSearchTerm}
+          placeholder="Search permissions..."
+        />
 
-        {/* Permission Groups */}
-        <div className="max-h-[50vh] overflow-y-auto pr-2 space-y-6">
-          {groupedPermissions.length === 0 ? (
-            <div className="py-8 text-center text-slate-500">
-              No permissions found matching your search
+        <div className="max-h-[50vh] space-y-6 overflow-y-auto pr-1">
+          {loadingPermissions ? (
+            <div className="space-y-2" aria-label="Loading permissions">
+              {[...Array(6)].map((_, index) => (
+                <div key={index} className="h-12 animate-pulse rounded-lg bg-slate-100" />
+              ))}
             </div>
+          ) : permissionsError ? (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              <p>{getErrorMessage(permissionsError, "Permissions could not be loaded.")}</p>
+              <Button type="button" variant="outline" size="sm" className="mt-2" onClick={permissionsState?.onRetry}>
+                Try again
+              </Button>
+            </div>
+          ) : groupedPermissions.length === 0 ? (
+            <div className="py-8 text-center text-slate-500">No permissions match your search</div>
           ) : (
             groupedPermissions.map(({ group, permissions: groupPerms }) => {
-              const groupIds = groupPerms.map((p) => p.id);
-              const allSelected = groupIds.every((id) =>
-                selectedPermissions.has(id),
-              );
-
+              const allSelected = groupPerms.every((p) => selected.has(p.id));
+              const label = searchTerm ? `${allSelected ? "Clear" : "Select"} ${groupPerms.length} shown` : allSelected ? "Deselect all" : "Select all";
               return (
-                <div key={group} className="space-y-3 w-[98%]">
-                  {/* Group Header */}
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                    <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600">
-                      <Shield className="w-3.5 h-3.5 text-ncos-green-500" />
-                      {group.replace("_", " ")}
-                    </h4>
+                <fieldset key={group} className="space-y-3">
+                  <legend className="flex w-full items-center justify-between border-b border-slate-100 pb-2">
+                    <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600">
+                      <Shield className="h-3.5 w-3.5 text-ncos-green-500" />
+                      {group.replaceAll("_", " ").replaceAll("-", " ")}
+                    </span>
                     <button
                       type="button"
                       onClick={() => toggleGroup(groupPerms)}
-                      className="text-xs font-medium text-ncos-green-600 hover:text-ncos-green-700"
+                      className="whitespace-nowrap text-xs font-medium text-ncos-green-600 hover:text-ncos-green-700"
                     >
-                      {allSelected ? "Deselect All" : "Select All"}
+                      {label}
                     </button>
-                  </div>
+                  </legend>
 
-                  {/* Permission Items */}
                   <div className="grid gap-2 sm:grid-cols-2">
                     {groupPerms.map((perm) => {
-                      const isSelected = selectedPermissions.has(perm.id);
+                      const isSelected = selected.has(perm.id);
                       return (
-                        <div
+                        <label
                           key={perm.id}
-                          onClick={() => togglePermission(perm.id)}
-                          className={`p-3 rounded-lg border cursor-pointer transition-all group ${
-                            isSelected
-                              ? "bg-ncos-green-50 border-ncos-green-200"
-                              : "bg-white border-slate-200 hover:border-slate-300"
+                          className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors focus-within:ring-2 focus-within:ring-ncos-green-500 ${
+                            isSelected ? "border-ncos-green-200 bg-ncos-green-50" : "border-slate-200 bg-white hover:border-slate-300"
                           }`}
                         >
-                          <div className="flex items-start gap-3">
-                            <div
-                              className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center transition-colors ${
-                                isSelected
-                                  ? "bg-ncos-green-600 border-ncos-green-600"
-                                  : "border-slate-300 group-hover:border-slate-400"
-                              }`}
-                            >
-                              {isSelected && (
-                                <CheckCircle2 className="w-3 h-3 text-white" />
-                              )}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p
-                                className={`text-sm font-medium leading-tight ${
-                                  isSelected
-                                    ? "text-ncos-green-900"
-                                    : "text-slate-700"
-                                }`}
-                              >
-                                {perm.name}
-                              </p>
-                              {perm.description && (
-                                <p className="mt-1 text-[11px] text-slate-500 line-clamp-2">
-                                  {perm.description}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                        </div>
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggle(perm.id)}
+                            className="mt-0.5 h-4 w-4 shrink-0 accent-ncos-green-700"
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className={`block break-words text-sm font-medium leading-tight ${isSelected ? "text-ncos-green-900" : "text-slate-700"}`}>
+                              {perm.name}
+                            </span>
+                            {perm.description ? (
+                              <span className="mt-1 block text-[11px] text-slate-500 line-clamp-2">{perm.description}</span>
+                            ) : null}
+                          </span>
+                        </label>
                       );
                     })}
                   </div>
-                </div>
+                </fieldset>
               );
             })
           )}
         </div>
 
-        {/* Footer */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 pt-4 border-t border-slate-200">
-          <div className="flex items-center gap-2 text-sm text-slate-600 w-full">
-            <CheckCircle2 className="w-4 h-4 text-ncos-green-500" />
-            <span className="font-medium">
-              {selectedPermissions.size} permission
-              {selectedPermissions.size !== 1 ? "s" : ""} selected
+        {saveError ? (
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            {saveError}
+          </p>
+        ) : null}
+
+        <div className="flex flex-col items-start justify-between gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600">
+            <span className="flex items-center gap-2 font-medium">
+              <CheckCircle2 className="h-4 w-4 text-ncos-green-500" />
+              {selected.size} selected
             </span>
+            {changes.any ? (
+              <span className="whitespace-nowrap text-xs">
+                <span className="font-semibold text-green-700">+{changes.added} added</span>
+                {", "}
+                <span className="font-semibold text-red-700">−{changes.removed} removed</span>
+              </span>
+            ) : null}
           </div>
-          <div className="flex justify-end gap-3 w-full">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={handleClose}
-              disabled={isLoading}
-            >
+          <div className="flex w-full justify-end gap-3 sm:w-auto">
+            <Button type="button" variant="ghost" onClick={handleClose} disabled={isLoading}>
               Cancel
             </Button>
-            <Button
-              type="button"
-              onClick={handleSave}
-              disabled={!hasChanges}
-              isLoading={isLoading}
-            >
+            <Button type="button" onClick={handleSave} disabled={!changes.any || loadingPermissions || Boolean(permissionsError)} isLoading={isLoading}>
               Update Permissions
             </Button>
           </div>

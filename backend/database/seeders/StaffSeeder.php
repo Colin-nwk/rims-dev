@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Models\Staff;
 use App\Models\StaffDetail;
 use App\Models\StaffEducation;
+use App\Services\PostingResolver;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 
@@ -19,7 +20,7 @@ class StaffSeeder extends Seeder
 
         foreach ($staffData as $data) {
             // Create staff
-            $staff = Staff::create($data['staff']);
+            $staff = Staff::create($this->toPostingFields($data['staff']));
 
             // Create staff details if provided
             if (isset($data['details'])) {
@@ -35,6 +36,26 @@ class StaffSeeder extends Seeder
         }
 
         $this->command->info('✅ 30 Nigerian prison staff profiles seeded successfully!');
+    }
+
+    /**
+     * The fixture data below uses the legacy assigned_state / *_command columns; map them
+     * onto the category-driven posting fields.
+     *
+     * @param  array<string, mixed>  $staff
+     * @return array<string, mixed>
+     */
+    private function toPostingFields(array $staff): array
+    {
+        $stateId = $staff['assigned_state'] ?? null;
+        $staff['posting_category'] = ! empty($staff['prison'])
+            ? PostingResolver::CUSTODIAL_CENTER
+            : ($stateId ? PostingResolver::STATE : null);
+        $staff['posting_state_id'] = $stateId;
+
+        unset($staff['assigned_state'], $staff['initial_command'], $staff['present_command']);
+
+        return $staff;
     }
 
     private function getStaffData(): array

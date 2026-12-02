@@ -3,172 +3,256 @@
 namespace App\Http\Controllers\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\MarkComplaintReadRequest;
+use App\Http\Requests\StoreComplaintMessageRequest;
+use App\Http\Requests\StoreComplaintRequest;
+use App\Http\Requests\UpdateComplaintStatusRequest;
 use App\Models\Complaint;
+use App\Models\ComplaintMessage;
+use App\Models\ComplaintRead;
 use App\Models\Staff;
+use App\Models\User;
 use App\Traits\ApiResponseTrait;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ComplaintController extends Controller
 {
     use ApiResponseTrait;
 
+    private const MAX_PER_PAGE = 50;
+
+    private const MAX_MESSAGES_PER_POLL = 100;
+
+    private const STATUSES = ['open', 'in-progress', 'resolved', 'escalated'];
+
+    /**
+     * The ticket list. Messages are not loaded here: the list shows none of them, and the open
+     * ticket fetches its own thread.
+     */
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
+        $onlyMine = $request->boolean('mine');
+        $asManager = $this->canReplyToOthers($user);
 
-        // Start building the query
-        $query = Complaint::with(['creator', 'messages']);
+        $filters = $request->only(['search', 'status', 'priority', 'category', 'created_from', 'created_to', 'sort', 'sort_dir'])
+            + ['sort' => 'updated_at', 'sort_dir' => 'desc'];
 
-        // Check if user has permission to view all complaints (scoped)
-        // AND didn't explicitly ask for their own only
-        if ($user->can('complaint.view') && ! $request->has('mine')) {
-            // Apply Scope Limits based on User's Role
-            // We filter based on the *creator's* location since Complaint doesn't have location columns
+        $scoped = fn () => Complaint::query()
+            ->visibleTo($user, $onlyMine)
+            ->createdInLocation($request->only(['state_id', 'zone_id', 'prison_id']));
 
-            // Check for Scoped Constraints (State, Zone, Prison)
-            // If the user is restricted to a specific scope, enforce it.
-            // If they are scopeless (Super Admin), no enforcement.
+        $countsByStatus = $scoped()
+            ->filter(collect($filters)->except('status')->all())
+            ->reorder()
+            ->select('complaints.status')
+            ->selectRaw('count(*) as total')
+            ->groupBy('complaints.status')
+            ->pluck('total', 'status');
 
-            // We need to resolve the effective scope of the user.
-            // Since a user might have multiple roles, we take the most permissive?
-            // Or typically, we restrict if *all* roles are restricted.
-            // However, the Gate logic usually handles "Can I access this resource?".
-            // For a list, we need to construct a query that matches "resources I can access".
+        $perPage = min(max((int) $request->query('per_page', 15), 1), self::MAX_PER_PAGE);
 
-            // Simplified Approach: Users usually have one primary role scope or mutually exclusive scopes.
-            // We'll check the user's attributes directly if they have AuthorizesScopedAccess trait.
+        $complaints = $scoped()
+            ->filter($filters)
+            ->withCreatorName()
+            ->withUnreadFlagFor($user, $asManager)
+            ->paginate($perPage);
 
-            // But wait, the Role defines the scope, not the User table directly (though trait reads User).
-            // Let's rely on the user's `roles` relationship to find the widest scope?
-            // Actually, the `AuthorizesScopedAccess` trait provided `getPrisonId` etc. based on the Model's attributes, not the Role pivot.
-            // Checking `Staff` model: it has `prison`, `assigned_state`, `zone_id`.
-            // So the Staff's location IS their scope.
+        $complaints->getCollection()->each(
+            fn (Complaint $complaint) => $complaint->setAttribute('is_mine', $complaint->isCreatedBy($user))
+        );
 
-            $prisonId = $user->prison ?? null; // Adjust if column name differs
-            $stateId = $user->assigned_state ?? null;
-            $zoneId = $user->zone_id ?? null;
-
-            // If user is NOT scopeless (meaning they are restricted to their location)
-            // We must filter the complaints.
-            // But how do we know if they are "scopeless"?
-            // We check if they have ANY role that is 'scopeless'.
-            $isScopeless = $user->roles()->where('scopeless', true)->exists();
-
-            if (! $isScopeless) {
-                $query->whereHas('creator', function ($q) use ($prisonId, $stateId, $zoneId) {
-                    if ($prisonId) {
-                        $q->where('prison', $prisonId);
-                    } elseif ($stateId) {
-                        $q->where('assigned_state', $stateId);
-                    } elseif ($zoneId) {
-                        $q->where('zone_id', $zoneId);
-                    }
-                });
-            }
-
-            // Apply Requested Filters (e.g. Admin filtering by State/Zone)
-            if ($request->has('state_id')) {
-                $query->whereHas('creator', fn ($q) => $q->where('assigned_state', $request->state_id));
-            }
-            if ($request->has('zone_id')) {
-                $query->whereHas('creator', fn ($q) => $q->where('zone_id', $request->zone_id));
-            }
-            if ($request->has('prison_id')) {
-                $query->whereHas('creator', fn ($q) => $q->where('prison', $request->prison_id));
-            }
-
-        } else {
-            // "Personal View": User has no permission OR asked for mine
-            $query->where('created_by', $user->id);
+        $statusCounts = ['all' => 0];
+        foreach (self::STATUSES as $status) {
+            $statusCounts[$status] = (int) ($countsByStatus[$status] ?? 0);
+            $statusCounts['all'] += $statusCounts[$status];
         }
 
-        // Apply General Filters (Status, Priority, etc.)
-        $filters = $request->except(['mine', 'state_id', 'zone_id', 'prison_id', 'page', 'per_page']);
-        $query->filter($filters);
-
-        $complaints = $query->latest()->paginate($request->get('per_page', 15));
-
-        return $this->collectionResponse($complaints);
+        return $this->collectionResponse([...$complaints->toArray(), 'status_counts' => $statusCounts]);
     }
 
-    public function store(Request $request): JsonResponse
+    /**
+     * The number of tickets with messages the user has not seen yet (the Help Desk menu badge).
+     */
+    public function unreadCount(Request $request): JsonResponse
     {
-        $validated = $request->validate([
-            'subject' => 'required|string|max:255',
-            'category' => 'required|in:Payroll,Leave,Workplace,IT,Other',
-            'priority' => 'sometimes|in:low,medium,high,critical',
-        ]);
+        $user = $request->user();
 
+        $unread = Complaint::query()
+            ->visibleTo($user)
+            ->hasUnreadFor($user, $this->canReplyToOthers($user))
+            ->count();
+
+        return $this->successResponse(['unread' => $unread]);
+    }
+
+    public function store(StoreComplaintRequest $request): JsonResponse
+    {
+        $validated = $request->validated();
         $creator = $request->user();
 
-        $complaint = Complaint::create([
-            'subject' => $validated['subject'],
-            'category' => $validated['category'],
-            'priority' => $validated['priority'] ?? 'medium',
-            'status' => 'open',
-            'created_by' => $creator->id,
-            'created_by_type' => get_class($creator),
+        $complaint = DB::transaction(function () use ($validated, $creator): Complaint {
+            $complaint = Complaint::create([
+                'subject' => $validated['subject'],
+                'category' => $validated['category'],
+                'priority' => $validated['priority'] ?? 'medium',
+                'status' => 'open',
+                'created_by' => $creator->id,
+                'created_by_type' => get_class($creator),
+            ]);
+
+            $complaint->messages()->create([
+                'sender_id' => $creator->id,
+                'sender_type' => get_class($creator),
+                'content' => $this->plainTextToHtml($validated['message']),
+                'is_system' => false,
+            ]);
+
+            return $complaint;
+        });
+
+        return $this->successResponse($this->presentDetail($complaint, $creator), 'Complaint created successfully', 201);
+    }
+
+    public function show(Request $request, Complaint $complaint): JsonResponse
+    {
+        $user = $request->user();
+        $this->ensureVisible($complaint, $user);
+
+        return $this->successResponse($this->presentDetail($complaint, $user));
+    }
+
+    /**
+     * Messages newer than after_id, plus the ticket's current status. The open chat calls this
+     * every few seconds, so it answers with an empty list when nothing has changed.
+     */
+    public function messagesSince(Request $request, Complaint $complaint): JsonResponse
+    {
+        $user = $request->user();
+        $this->ensureVisible($complaint, $user);
+
+        $messages = $complaint->messages()
+            ->where('id', '>', max(0, (int) $request->query('after_id', 0)))
+            ->when(! $this->canSeeInternalNotes($user, $complaint), fn ($query) => $query->where('is_internal', false))
+            ->with($this->senderRelation())
+            ->limit(self::MAX_MESSAGES_PER_POLL)
+            ->get();
+
+        $this->markOwnMessages($messages, $user);
+
+        return $this->successResponse([
+            'messages' => $messages,
+            'status' => $complaint->status,
+            'updated_at' => $complaint->updated_at,
+        ]);
+    }
+
+    /**
+     * Moves the user's read pointer for this ticket forward (never backwards).
+     */
+    public function markRead(MarkComplaintReadRequest $request, Complaint $complaint): JsonResponse
+    {
+        $user = $request->user();
+        $this->ensureVisible($complaint, $user);
+
+        $newestMessageId = (int) ComplaintMessage::query()->where('complaint_id', $complaint->id)->max('id');
+        $lastRead = min((int) $request->validated('last_message_id'), $newestMessageId);
+
+        $pointer = ComplaintRead::query()->firstOrNew([
+            'complaint_id' => $complaint->id,
+            'reader_type' => get_class($user),
+            'reader_id' => $user->getKey(),
         ]);
 
-        $complaint->load(['creator', 'messages']);
+        if ($lastRead > (int) $pointer->last_read_message_id) {
+            $pointer->last_read_message_id = $lastRead;
 
-        return $this->successResponse($complaint, 'Complaint created successfully', 201);
+            try {
+                $pointer->save();
+            } catch (UniqueConstraintViolationException) {
+                // Two requests created the pointer at once; the other one already moved it.
+            }
+        }
+
+        return $this->successResponse(['last_read_message_id' => max($lastRead, (int) $pointer->last_read_message_id)]);
     }
 
-    public function show(Complaint $complaint): JsonResponse
-    {
-        $complaint->load(['creator', 'messages']);
-
-        return $this->successResponse($complaint);
-    }
-
-    public function updateStatus(Request $request, Complaint $complaint): JsonResponse
+    /**
+     * Changes the status and records who did it as a system message, in one step.
+     */
+    public function updateStatus(UpdateComplaintStatusRequest $request, Complaint $complaint): JsonResponse
     {
         $this->authorize('complaint.resolve', $complaint);
 
-        $validated = $request->validate([
-            'status' => 'required|in:open,in-progress,resolved,escalated',
-        ]);
+        $user = $request->user();
+        $status = $request->validated('status');
+        $systemMessage = null;
 
-        $complaint->update(['status' => $validated['status']]);
-        $complaint->load(['creator', 'messages']);
+        if ($status !== $complaint->status) {
+            $systemMessage = DB::transaction(function () use ($complaint, $status, $user): ComplaintMessage {
+                $complaint->update(['status' => $status]);
 
-        return $this->successResponse($complaint, 'Status updated successfully');
+                return $complaint->messages()->create([
+                    'sender_id' => $user->id,
+                    'sender_type' => get_class($user),
+                    'content' => $this->statusNote($status, $this->displayName($user)),
+                    'is_system' => true,
+                ]);
+            });
+
+            $systemMessage->load($this->senderRelation());
+            $systemMessage->setAttribute('is_own', true);
+        }
+
+        return $this->successResponse([
+            'status' => $complaint->status,
+            'updated_at' => $complaint->updated_at,
+            'message' => $systemMessage,
+        ], 'Status updated successfully');
     }
 
-    public function addMessage(Request $request, Complaint $complaint): JsonResponse
+    public function addMessage(StoreComplaintMessageRequest $request, Complaint $complaint): JsonResponse
     {
-        $validated = $request->validate([
-            'content' => 'required|string',
-            'is_internal' => 'sometimes|boolean',
-        ]);
+        $user = $request->user();
+        $this->ensureVisible($complaint, $user);
 
-        $sender = $request->user();
+        $isCreator = $complaint->isCreatedBy($user);
 
-        $message = $complaint->messages()->create([
-            'sender_id' => $sender->id,
-            'sender_type' => get_class($sender),
-            'content' => $validated['content'],
-            'is_internal' => $validated['is_internal'] ?? false,
-        ]);
-
-        // Update complaint timestamp
-        $complaint->touch();
-
-        // Auto-mark as in-progress when any reply is added to an open ticket
-        if ($complaint->status === 'open') {
-            $complaint->update(['status' => 'in-progress']);
+        if (! $isCreator && ! $this->canReplyTo($user, $complaint)) {
+            return $this->errorResponse('You do not have permission to reply to this ticket.', 403);
         }
 
-        // Reopen if resolved and new message added
-        if ($complaint->status === 'resolved') {
-            $complaint->update(['status' => 'in-progress']);
-        }
+        $message = DB::transaction(function () use ($request, $complaint, $user, $isCreator): ComplaintMessage {
+            $message = $complaint->messages()->create([
+                'sender_id' => $user->id,
+                'sender_type' => get_class($user),
+                'content' => $this->plainTextToHtml($request->validated('content')),
+                // Internal notes are for the team only, so the person who filed the ticket cannot write them.
+                'is_internal' => ! $isCreator && $request->boolean('is_internal'),
+                'is_system' => false,
+            ]);
 
-        $complaint->load(['creator', 'messages']);
+            // A reply on an open or resolved ticket puts it back in progress.
+            $complaint->status = in_array($complaint->status, ['open', 'resolved'], true) ? 'in-progress' : $complaint->status;
+            $complaint->updated_at = now();
+            $complaint->save();
 
-        return $this->successResponse($complaint, 'Message sent successfully');
+            return $message;
+        });
+
+        $message->load($this->senderRelation());
+        $message->setAttribute('is_own', true);
+
+        return $this->successResponse([
+            'message' => $message,
+            'status' => $complaint->status,
+            'updated_at' => $complaint->updated_at,
+        ], 'Message sent successfully');
     }
 
     public function destroy(Complaint $complaint): JsonResponse
@@ -191,12 +275,12 @@ class ComplaintController extends Controller
             'other_names' => 'nullable|string|max:255',
             'last_name' => 'required|string|max:255',
             'phone_number' => 'nullable|string|max:20',
-            'ippis' => 'required|string',
-            'service_no' => 'required|string',
+            'ippis' => 'required|string|max:50',
+            'service_no' => 'required|string|max:50',
             'email' => 'nullable|email|max:255',
-            'related_to' => 'required|string',
+            'related_to' => 'required|string|max:100',
             'subject' => 'required|string|max:255',
-            'message' => 'required|string',
+            'message' => 'required|string|max:5000',
         ]);
 
         // Verify staff exists with matching service_no AND ippis
@@ -228,9 +312,126 @@ class ComplaintController extends Controller
             'is_internal' => false,
         ]);
 
-        $complaint->load(['creator', 'messages']);
+        // The caller is not signed in: confirm the ticket without returning the staff record.
+        return $this->successResponse([
+            'id' => $complaint->id,
+            'subject' => $complaint->subject,
+            'status' => $complaint->status,
+        ], 'Complaint submitted successfully', 201);
+    }
 
-        return $this->successResponse($complaint, 'Complaint submitted successfully', 201);
+    /**
+     * A ticket the user may not see is reported as missing, so ids cannot be probed.
+     */
+    private function ensureVisible(Complaint $complaint, Model $user): void
+    {
+        abort_unless(
+            Complaint::query()->visibleTo($user)->whereKey($complaint->getKey())->exists(),
+            404,
+            'The ticket could not be found. It may have been removed.'
+        );
+    }
+
+    /**
+     * People who can reply to or resolve tickets act as the help desk team.
+     */
+    private function canReplyToOthers(Model $user): bool
+    {
+        return $user->can('complaint.reply') || $user->can('complaint.resolve');
+    }
+
+    private function canReplyTo(Model $user, Complaint $complaint): bool
+    {
+        return $user->can('complaint.reply', $complaint) || $user->can('complaint.resolve', $complaint);
+    }
+
+    /**
+     * Internal notes are for the help desk team only: not for the person who filed the ticket,
+     * and not for anyone else who can merely view it (for instance a colleague at the same prison).
+     */
+    private function canSeeInternalNotes(Model $user, Complaint $complaint): bool
+    {
+        return ! $complaint->isCreatedBy($user) && $this->canReplyTo($user, $complaint);
+    }
+
+    /**
+     * The ticket with its thread, ready for the chat. The person who filed it never receives
+     * internal notes.
+     *
+     * @return array<string, mixed>
+     */
+    private function presentDetail(Complaint $complaint, Model $user): array
+    {
+        $complaint->load([
+            'creator' => fn (MorphTo $creator) => $creator->constrain([
+                Staff::class => fn ($staff) => $staff->select(['id', 'first_name', 'surname']),
+                User::class => fn ($admin) => $admin->select(['id', 'name']),
+            ]),
+            'messages' => fn ($messages) => $messages->when(
+                ! $this->canSeeInternalNotes($user, $complaint),
+                fn ($query) => $query->where('is_internal', false)
+            ),
+            'messages.sender' => $this->senderRelation()['sender'],
+        ]);
+
+        $this->markOwnMessages($complaint->messages, $user);
+        $complaint->setAttribute('is_mine', $complaint->isCreatedBy($user));
+
+        return $complaint->toArray();
+    }
+
+    /**
+     * Eager load for message senders: the chat only needs their name.
+     *
+     * @return array<string, \Closure>
+     */
+    private function senderRelation(): array
+    {
+        return [
+            'sender' => fn (MorphTo $sender) => $sender->constrain([
+                Staff::class => fn ($staff) => $staff->select(['id', 'first_name', 'surname']),
+                User::class => fn ($admin) => $admin->select(['id', 'name']),
+            ]),
+        ];
+    }
+
+    /**
+     * @param  iterable<int, ComplaintMessage>  $messages
+     */
+    private function markOwnMessages(iterable $messages, Model $user): void
+    {
+        foreach ($messages as $message) {
+            $message->setAttribute('is_own', $message->isSentBy($user));
+        }
+    }
+
+    private function displayName(Model $user): string
+    {
+        if ($user instanceof User) {
+            return (string) $user->name;
+        }
+
+        return trim("{$user->first_name} {$user->surname}");
+    }
+
+    private function statusNote(string $status, string $name): string
+    {
+        $name = e($name);
+
+        return match ($status) {
+            'resolved' => "Ticket marked as Resolved by {$name}",
+            'escalated' => "Ticket escalated by {$name}",
+            'in-progress' => "Ticket marked as In Progress by {$name}",
+            default => "Ticket reopened by {$name}",
+        };
+    }
+
+    /**
+     * Chat messages are shown as HTML, so text typed by people is escaped here once.
+     */
+    private function plainTextToHtml(string $text): string
+    {
+        return nl2br(e(trim($text)));
     }
 
     /**
@@ -238,8 +439,11 @@ class ComplaintController extends Controller
      */
     private function formatPublicComplaintMessage(array $data): string
     {
+        // Optional fields may be left out of the request entirely.
+        $data += ['other_names' => '', 'phone_number' => '', 'email' => ''];
+
         // Sanitize all inputs to prevent XSS
-        $sanitizedData = array_map('htmlspecialchars', $data);
+        $sanitizedData = array_map(fn ($value) => htmlspecialchars((string) $value), $data);
 
         $fullName = trim("{$sanitizedData['first_name']} {$sanitizedData['other_names']} {$sanitizedData['last_name']}");
 
@@ -262,7 +466,8 @@ class ComplaintController extends Controller
         $message .= '</div>';
         $message .= '<div style="border-top: 1px solid #e5e7eb; padding-top: 16px;">';
         $message .= '<p><strong>Message:</strong></p>';
-        $message .= $sanitizedData['message'];
+        // The message is plain text: escape it and keep the writer's line breaks.
+        $message .= $this->plainTextToHtml((string) $data['message']);
         $message .= '</div>';
 
         return $message;

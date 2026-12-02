@@ -2,6 +2,8 @@
 
 namespace Database\Seeders;
 
+use App\Support\LegacyPostingBackfill;
+use App\Support\StaffOriginNormalizer;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -47,8 +49,17 @@ class SqlStaffSeeder extends Seeder
         // Truncate tables in correct order
         $this->truncateTables();
 
+        // The dump still names the legacy location columns; add them back for the import,
+        // convert them into postings, then drop them again.
+        LegacyPostingBackfill::addLegacyColumns();
+
         // Import SQL file
         $this->importSqlFile($sqlPath);
+
+        $this->command->info('🔄 Converting legacy locations into postings...');
+        LegacyPostingBackfill::run();
+        LegacyPostingBackfill::dropLegacyColumns();
+        StaffOriginNormalizer::run();
 
         // Re-enable foreign key checks
         $this->command->info('🔄 Re-enabling foreign key checks...');
@@ -66,7 +77,7 @@ class SqlStaffSeeder extends Seeder
      */
     protected function truncateTables(): void
     {
-        $tables = ['staff_education', 'staff_details', 'staff'];
+        $tables = ['staff_postings', 'staff_education', 'staff_details', 'staff'];
 
         foreach ($tables as $table) {
             $this->command->info("🗑️  Truncating {$table} table...");

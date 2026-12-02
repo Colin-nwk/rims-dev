@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests;
 
+use App\Models\StaffDocument;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreBulkStaffDocumentRequest extends FormRequest
 {
@@ -19,9 +21,9 @@ class StoreBulkStaffDocumentRequest extends FormRequest
         return [
             'service_no' => ['required', 'string', 'exists:staff,service_no'],
             'documents' => ['required', 'array', 'min:1', 'max:10'], // Limit to 10 files per upload for now
-            'documents.*.document_type' => ['required', 'string', 'in:birth_certificate,confirmation_certificate,national_id,passport,appointment_letter,promotion_letter,transfer_letter,other'],
+            'documents.*.document_type' => ['required', 'string', Rule::in(StaffDocument::DOCUMENT_TYPES)],
             'documents.*.document_name' => ['required', 'string', 'max:255'],
-            'documents.*.file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:5120'], // 10MB
+            'documents.*.file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:5120'], // 5MB max
             'documents.*.notes' => ['nullable', 'string', 'max:1000'],
             'documents.*.expires_at' => ['nullable', 'date', 'after:today'],
         ];
@@ -44,7 +46,7 @@ class StoreBulkStaffDocumentRequest extends FormRequest
             'documents.*.document_name.required' => 'Document name is required for all documents',
             'documents.*.file.required' => 'File is required for all documents',
             'documents.*.file.mimes' => 'Document must be a PDF, JPG, JPEG, or PNG file',
-            'documents.*.file.max' => 'Document file size must not exceed 10MB',
+            'documents.*.file.max' => 'Document file size must not exceed 5MB',
             'documents.*.expires_at.after' => 'Expiry date must be in the future',
         ];
     }

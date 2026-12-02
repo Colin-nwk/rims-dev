@@ -1,20 +1,18 @@
+import type {
+  PostingCategory,
+} from "@/lib/helpers/postingLocation";
+
+/** Slim staff summary embedded in each posting row. */
 export interface StaffPostingStaff {
+  id?: number;
   service_no: string;
   surname: string;
   first_name: string;
   other_names?: string | null;
   photo?: string | null;
+  present_rank?: number | string | null;
   present_rank_name?: string | null;
-  initial_rank_name?: string | null;
-}
-
-export interface StaffPostingCreator {
-  id: number;
-  name?: string | null;
-  email?: string | null;
-  service_no?: string | null;
-  surname?: string | null;
-  first_name?: string | null;
+  updated_at?: string | null;
 }
 
 export type StaffPostingStatus = "active" | "completed" | "terminated";
@@ -22,10 +20,16 @@ export type StaffPostingStatus = "active" | "completed" | "terminated";
 export interface StaffPosting {
   id: number;
   service_no: string;
-  type: string;
-  station_name: string;
+  /** Legacy free-text posting type (pre posting-category records) */
+  type?: string | null;
+  posting_category?: PostingCategory | null;
+  zone_id?: number | null;
+  state_id?: number | null;
+  prison_id?: number | null;
+  training_institute_id?: number | null;
+  station_name?: string | null;
   station_location?: string | null;
-  start_date: string;
+  start_date?: string | null;
   end_date?: string | null;
   status: StaffPostingStatus;
   reason?: string | null;
@@ -35,24 +39,43 @@ export interface StaffPosting {
   created_at: string;
   updated_at: string;
   staff?: StaffPostingStaff | null;
-  creator?: StaffPostingCreator | null;
 }
 
 export interface StaffPostingFilters {
   service_no?: string;
   type?: string;
+  posting_category?: PostingCategory | string;
+  zone_id?: number;
+  posting_state_id?: number;
+  prison?: number;
+  training_institute_id?: number;
   status?: StaffPostingStatus | string;
   station_name?: string;
   search?: string;
-  sort?: string;
+  sort?: StaffPostingSortField;
   sort_dir?: "asc" | "desc";
 }
 
-export interface CreateStaffPostingDTO {
+/** Columns the API can sort postings by (anything else falls back to newest first). */
+export type StaffPostingSortField =
+  | "start_date"
+  | "end_date"
+  | "created_at"
+  | "service_no"
+  | "posting_category"
+  | "status";
+
+/** Location fields shared with the staff form (see PostingLocationFields). */
+export interface StaffPostingLocationDTO {
+  posting_category?: PostingCategory;
+  zone_id?: number;
+  posting_state_id?: number;
+  prison?: number;
+  training_institute_id?: number;
+}
+
+export interface CreateStaffPostingDTO extends StaffPostingLocationDTO {
   service_no: string;
-  type: string;
-  station_name: string;
-  station_location?: string;
   start_date: string;
   end_date?: string;
   status: StaffPostingStatus;
@@ -60,10 +83,7 @@ export interface CreateStaffPostingDTO {
   remarks?: string;
 }
 
-export interface UpdateStaffPostingDTO {
-  type?: string;
-  station_name?: string;
-  station_location?: string;
+export interface UpdateStaffPostingDTO extends StaffPostingLocationDTO {
   start_date?: string;
   end_date?: string;
   status?: StaffPostingStatus;
@@ -104,15 +124,21 @@ export const STAFF_POSTING_STATUS_OPTIONS: StaffPostingStatusOption[] = [
   { value: "terminated", label: "Terminated" },
 ];
 
-export const STAFF_POSTING_TYPE_OPTIONS: StaffPostingTypeOption[] = [
-  { value: "", label: "Select Posting Type" },
-  { value: "training_school", label: "Training School" },
-  { value: "farm_center", label: "Farm Center" },
-  { value: "special_assignment", label: "Special Assignment" },
-  { value: "other", label: "Other" },
+export const STAFF_POSTING_CATEGORY_OPTIONS: StaffPostingTypeOption[] = [
+  { value: "headquarters", label: "National Headquarters" },
+  { value: "zone", label: "Zonal Command" },
+  { value: "state", label: "State Command" },
+  { value: "custodial_center", label: "Custodial Center" },
+  { value: "special_institute", label: "Special Institute" },
 ];
 
+/** Labels for both the current categories and legacy free-text types. */
 export const STAFF_POSTING_TYPE_LABELS: Record<string, string> = {
+  headquarters: "National Headquarters",
+  zone: "Zonal Command",
+  state: "State Command",
+  custodial_center: "Custodial Center",
+  special_institute: "Special Institute",
   farm_center: "Farm Center",
   training_school: "Training School",
   special_assignment: "Special Assignment",

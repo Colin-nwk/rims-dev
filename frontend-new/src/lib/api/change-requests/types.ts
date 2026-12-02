@@ -1,10 +1,12 @@
+import type { PaginatedResponse } from "../types";
+
 /**
  * Change Request API Types
  * Matching backend ChangeRequest model structure
  */
 
 // Request type enum values
-export const REQUEST_TYPES = ["CREATE", "UPDATE", "SENSITIVE"] as const;
+export const REQUEST_TYPES = ["CREATE", "UPDATE", "SENSITIVE", "DELETE"] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 // Request status enum values
@@ -34,7 +36,7 @@ export interface ChangeRequest {
   model_type: string; // e.g., "App\\Models\\Staff"
   model_id: number | null; // Null for CREATE requests
   service_no: string | null; // Reference identifier
-  type: RequestType; // CREATE or UPDATE
+  type: RequestType; // CREATE, UPDATE, SENSITIVE or DELETE
   data: Record<string, unknown>; // JSON data with proposed changes
   status: RequestStatus; // PENDING, APPROVED, REJECTED
   requested_by_id: number | null;
@@ -54,10 +56,52 @@ export interface ChangeRequest {
 
 // Filters for querying change requests
 export interface ChangeRequestFilters {
+  /** One status, or several comma-separated (e.g. "APPROVED,REJECTED"). */
   status?: RequestStatus | string;
   type?: RequestType | string;
   model_type?: string;
   service_no?: string;
+  /** Free-text search (name, service no, email). */
+  search?: string;
+}
+
+/** Columns the server can sort the list by. */
+export const CHANGE_REQUEST_SORTABLE = [
+  "created_at",
+  "updated_at",
+  "status",
+  "type",
+  "service_no",
+] as const;
+export type ChangeRequestSortColumn = (typeof CHANGE_REQUEST_SORTABLE)[number];
+
+/** Extra list options understood by GET /change-requests. */
+export interface ChangeRequestListFlags {
+  /** Slim rows (no current model or display maps); fetch details with the detail hook. */
+  summary?: boolean;
+  /** Include status_counts for the same search/filters, ignoring status. */
+  with_counts?: boolean;
+  sort?: ChangeRequestSortColumn;
+  sort_dir?: "asc" | "desc";
+}
+
+export interface ChangeRequestStatusCounts {
+  PENDING: number;
+  APPROVED: number;
+  REJECTED: number;
+  all: number;
+}
+
+/** List response: a page of requests, plus status counts when requested. */
+export type ChangeRequestListResponse = PaginatedResponse<ChangeRequest> & {
+  status_counts?: ChangeRequestStatusCounts;
+};
+
+/** Per-request outcome of a bulk approve/reject. */
+export interface BulkActionResult {
+  succeeded: number[];
+  failed: Array<{ id: number; message: string }>;
+  total: number;
 }
 
 // DTO for rejecting a request
@@ -101,6 +145,8 @@ export function getTypeColor(type: RequestType): string {
       return "bg-purple-100 text-purple-800";
     case "SENSITIVE":
       return "bg-orange-100 text-orange-800";
+    case "DELETE":
+      return "bg-red-100 text-red-800";
     default:
       return "bg-slate-100 text-slate-800";
   }
@@ -136,6 +182,69 @@ export function getIdentifier(request: ChangeRequest): string {
   }
 
   return "-";
+}
+
+/** Human names for change-request field keys (matched on the last dot segment). */
+const FIELD_LABELS: Record<string, string> = {
+  posting_category: "Posted To",
+  prison: "Custodial Center",
+  prison_id: "Custodial Center",
+  posting_state_id: "State",
+  state_id: "State",
+  zone_id: "Zone",
+  training_institute_id: "Special Institute",
+  staff_status_id: "Staff Status",
+  work_distribution_id: "Work Distribution",
+  directorate_id: "Directorate",
+  command_post_date: "Posting Date",
+  service_no: "Service Number",
+  file_no: "File Number",
+  sex: "Gender",
+  level: "Grade Level",
+  dob: "Date of Birth",
+  lga: "LGA",
+  ippis: "IPPIS",
+  nin: "NIN",
+  bvn: "BVN",
+  pfa_name: "PFA Name",
+  pension_pin: "Pension PIN",
+  is_verified: "Verified",
+  is_deformed: "Has Deformity",
+  is_convicted: "Has Conviction",
+  document_type: "Document Type",
+  verification_status: "Verification Status",
+  expires_at: "Expiry Date",
+  mime_type: "File Type",
+  file_size: "File Size",
+  file_path: "File",
+  verifier_id: "Verified By",
+  created_by_id: "Created By",
+  station_name: "Station",
+};
+
+/** Overrides where the same key means something specific on one record type. */
+const MODEL_FIELD_LABELS: Record<string, Record<string, string>> = {
+  StaffEducation: { type: "Education Type", url: "Certificate" },
+};
+
+/**
+ * Human label for a change-request field key, e.g. "prison" -> "Custodial Center",
+ * "details.next_of_kin_name" -> "Next Of Kin Name".
+ */
+export function formatChangeRequestFieldLabel(
+  key: string,
+  modelType?: string,
+): string {
+  const field = key.includes(".") ? key.split(".").pop() || key : key;
+  const modelName = modelType ? getModelName(modelType) : "";
+  const label = MODEL_FIELD_LABELS[modelName]?.[field] ?? FIELD_LABELS[field];
+  if (label) return label;
+
+  return field
+    .replace(/_/g, " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/\b\w/g, (char) => char.toUpperCase())
+    .trim();
 }
 
 /**

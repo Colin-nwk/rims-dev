@@ -26,7 +26,7 @@ export type {
   PermissionGroup,
 } from "./types";
 
-export { groupPermissions, getScopeDescription, generateSlug } from "./types";
+export { groupPermissions, getScopeDescription, generateSlug, roleHolderCount, SUPER_ADMIN_SLUG } from "./types";
 
 export {
   createRoleSchema,

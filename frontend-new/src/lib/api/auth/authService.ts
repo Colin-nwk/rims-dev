@@ -6,6 +6,7 @@ import type {
   LoginResponse,
   User,
   ConfirmServiceNumberRequest,
+  SessionResponse,
   ConfirmServiceNumberResponse,
   SetPasswordRequest,
   ForgotPasswordRequest,
@@ -63,6 +64,34 @@ class AuthService {
     }
 
     return response.data;
+  }
+
+  /**
+   * Fetch the current user, roles and permissions fresh from the server and
+   * store them locally. The server is the source of truth, not localStorage.
+   */
+  async fetchSession(): Promise<SessionResponse> {
+    const response =
+      await apiClient.get<ApiResponse<SessionResponse>>("/auth/session");
+    const session = response.data.data;
+
+    // Ignore a late response that arrives after logout
+    if (session && this.isAuthenticated()) {
+      this.storeSession(session);
+    }
+
+    return session ?? this.getStoredSession();
+  }
+
+  /**
+   * Session data as last stored in localStorage (used to seed the query)
+   */
+  getStoredSession(): SessionResponse {
+    return {
+      user: this.getUser() as User,
+      roles: this.getRoles(),
+      permissions: this.getPermissions(),
+    };
   }
 
   /**
@@ -270,6 +299,22 @@ class AuthService {
       this.STORAGE_KEYS.PERMISSIONS,
       JSON.stringify(data.permissions),
     );
+  }
+
+  private storeSession(session: SessionResponse): void {
+    localStorage.setItem(this.STORAGE_KEYS.USER, JSON.stringify(session.user));
+    localStorage.setItem(this.STORAGE_KEYS.ROLES, JSON.stringify(session.roles));
+    localStorage.setItem(
+      this.STORAGE_KEYS.PERMISSIONS,
+      JSON.stringify(session.permissions),
+    );
+  }
+
+  /**
+   * Forget a session the server no longer accepts (expired token), without an API call.
+   */
+  clearExpiredSession(): void {
+    this.clearAuthData();
   }
 
   /**

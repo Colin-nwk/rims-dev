@@ -1,6 +1,7 @@
-import { useState, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
 import { useSearchParams } from "react-router-dom";
+import type { SortingState } from "@tanstack/react-table";
 import { Button } from "@/components/ui/button";
 import { Pagination } from "@/components/ui/pagination";
 import {
@@ -9,92 +10,136 @@ import {
   RequestDetailModal,
   RejectModal,
   ApproveModal,
+  BulkApproveModal,
+  type DetailsState,
 } from "@/components/approvals";
 import {
+  type BulkActionResult,
   type ChangeRequest,
   type ChangeRequestFilters,
+  type ChangeRequestSortColumn,
+  CHANGE_REQUEST_SORTABLE,
   useChangeRequests,
+  useChangeRequestDetail,
   useApproveRequest,
   useRejectRequest,
   useBulkApprove,
   useBulkReject,
 } from "@/lib/api/change-requests";
-import { RefreshCw, CheckCircle, ClipboardList, Trash2 } from "lucide-react";
+import { getErrorMessage, getErrorStatus } from "@/lib/api/errors";
+import {
+  RefreshCw,
+  CheckCircle,
+  ClipboardList,
+  Trash2,
+  AlertTriangle,
+  X,
+} from "lucide-react";
 import { formatNumberWithCommas } from "@/lib/utils";
 
 type TabType = "pending" | "history";
+type PageFilters = Pick<ChangeRequestFilters, "status" | "type" | "search">;
+
+const PER_PAGE_OPTIONS = [5, 10, 25, 50] as const;
+const DEFAULT_PER_PAGE = 10;
+const HISTORY_STATUSES = ["APPROVED", "REJECTED"];
+
+/** A 400 or 404 on a decision means the request was already handled or removed. */
+const isStaleRequestError = (error: unknown) => {
+  const status = getErrorStatus(error);
+  return status === 400 || status === 404;
+};
+
+type ModalState =
+  | { kind: "none" }
+  | { kind: "detail"; request: ChangeRequest }
+  | { kind: "approve"; request: ChangeRequest }
+  | { kind: "reject"; request: ChangeRequest }
+  | { kind: "bulk-approve" }
+  | { kind: "bulk-reject" };
 
 const Approvals = () => {
-  const [searchParams] = useSearchParams();
+  // The view (tab, filters, sort, page) lives in the URL so refresh, back and shared links keep it
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  // Initialize state from URL search params
-  const getInitialTab = (): TabType => {
-    const statusParam = searchParams.get("status");
-    if (statusParam) {
-      const normalizedStatus = statusParam.toUpperCase();
-      if (normalizedStatus === "APPROVED" || normalizedStatus === "REJECTED") {
-        return "history";
-      }
-    }
-    return "pending";
-  };
+  const statusParam = searchParams.get("status")?.toUpperCase() || undefined;
+  const activeTab: TabType =
+    searchParams.get("tab") === "history" ||
+    (statusParam && HISTORY_STATUSES.includes(statusParam))
+      ? "history"
+      : "pending";
 
-  const getInitialFilters = (): ChangeRequestFilters & { search?: string } => {
-    const statusParam = searchParams.get("status");
-    if (statusParam) {
-      const normalizedStatus = statusParam.toUpperCase();
-      if (normalizedStatus === "APPROVED" || normalizedStatus === "REJECTED") {
-        return { status: normalizedStatus as "APPROVED" | "REJECTED" };
-      }
-    }
-    return {};
-  };
-
-  // Tab state
-  const [activeTab, setActiveTab] = useState<TabType>(getInitialTab);
-
-  // Pagination state
-  const [page, setPage] = useState(1);
-  const [perPage, setPerPage] = useState(10);
-
-  // Filter state
-  const [filters, setFilters] = useState<
-    ChangeRequestFilters & { search?: string }
-  >(getInitialFilters);
-
-  // Selection state
-  const [selectedRows, setSelectedRows] = useState<number[]>([]);
-
-  // Modal states
-  const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
-  const [isApproveModalOpen, setIsApproveModalOpen] = useState(false);
-  const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
-  const [selectedRequest, setSelectedRequest] = useState<ChangeRequest | null>(
-    null,
+  const filters: PageFilters = useMemo(
+    () => ({
+      search: searchParams.get("search") || undefined,
+      type: activeTab === "pending" ? searchParams.get("type") || undefined : undefined,
+      status:
+        activeTab === "history" && statusParam && HISTORY_STATUSES.includes(statusParam)
+          ? statusParam
+          : undefined,
+    }),
+    [searchParams, activeTab, statusParam],
   );
 
-  // Build API filters based on active tab
+  const page = Math.max(1, Number(searchParams.get("page")) || 1);
+  const perPageParam = Number(searchParams.get("per_page"));
+  const perPage = (PER_PAGE_OPTIONS as readonly number[]).includes(perPageParam)
+    ? perPageParam
+    : DEFAULT_PER_PAGE;
+
+  const sortParam = searchParams.get("sort") as ChangeRequestSortColumn | null;
+  const sort =
+    sortParam && (CHANGE_REQUEST_SORTABLE as readonly string[]).includes(sortParam)
+      ? sortParam
+      : undefined;
+  const sortDir = searchParams.get("dir") === "asc" ? "asc" : "desc";
+  const sorting: SortingState = useMemo(
+    () => (sort ? [{ id: sort, desc: sortDir === "desc" }] : []),
+    [sort, sortDir],
+  );
+
+  /** Update URL params; anything set to undefined/"" is removed. Page resets unless given. */
+  const updateParams = useCallback(
+    (changes: Record<string, string | number | undefined>, keepPage = false) => {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          if (!keepPage && !("page" in changes)) next.delete("page");
+          Object.entries(changes).forEach(([key, value]) => {
+            if (value === undefined || value === "" || (key === "page" && value === 1)) {
+              next.delete(key);
+            } else {
+              next.set(key, String(value));
+            }
+          });
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const [selectedRows, setSelectedRows] = useState<number[]>([]);
+  const [modal, setModal] = useState<ModalState>({ kind: "none" });
+  const [bulkFailures, setBulkFailures] = useState<BulkActionResult["failed"]>([]);
+
+  // Server-side status filter: the history tab must never receive pending rows
   const apiFilters = useMemo((): ChangeRequestFilters => {
-    const baseFilters: ChangeRequestFilters = {
-      ...filters,
-      service_no: filters.search || undefined,
-    };
-
-    // For pending tab, filter by PENDING status
-    // For history tab, filter by APPROVED or REJECTED (or let all through if no status filter)
-    if (activeTab === "pending") {
-      baseFilters.status = "PENDING";
-    } else if (!filters.status) {
-      // In history tab without explicit status filter, don't filter by status
-      // The backend will return all non-pending items
-    }
-
-    return baseFilters;
+    const base: ChangeRequestFilters = { ...filters };
+    base.status =
+      activeTab === "pending" ? "PENDING" : filters.status || HISTORY_STATUSES.join(",");
+    return base;
   }, [activeTab, filters]);
 
-  // API hooks
-  const { data, isLoading, isFetching, refetch } = useChangeRequests(
-    { page, per_page: perPage },
+  const { data, isLoading, isFetching, isError, error, refetch } = useChangeRequests(
+    {
+      page,
+      per_page: perPage,
+      summary: true,
+      with_counts: true,
+      ...(sort ? { sort, sort_dir: sortDir } : {}),
+    },
     apiFilters,
   );
 
@@ -103,168 +148,200 @@ const Approvals = () => {
   const bulkApprove = useBulkApprove();
   const bulkReject = useBulkReject();
 
-  // Filter data based on tab (client-side filtering for history)
-  const filteredData = useMemo(() => {
-    const allData = data?.data || [];
-    if (activeTab === "pending") {
-      return allData.filter((item) => item.status === "PENDING");
-    }
-    return allData.filter((item) => item.status !== "PENDING");
-  }, [data?.data, activeTab]);
+  const rows = useMemo(() => data?.data ?? [], [data?.data]);
+  const totalPages = data?.last_page || 1;
+  const total = data?.total || 0;
+  const pendingCount = data?.status_counts?.PENDING ?? 0;
 
-  // Count pending items
-  const pendingCount = useMemo(() => {
-    return (data?.data || []).filter((item) => item.status === "PENDING")
-      .length;
-  }, [data?.data]);
+  // If the last rows of the last page were just handled, step back to a page that exists
+  useEffect(() => {
+    if (data && page > data.last_page) {
+      updateParams({ page: data.last_page }, true);
+    }
+  }, [data, page, updateParams]);
+
+  // Selection only applies to the rows on screen
+  const resetSelection = () => {
+    setSelectedRows([]);
+    setBulkFailures([]);
+  };
+
+  // Details are fetched on demand: list rows are slim
+  const detailTarget =
+    modal.kind === "detail" || modal.kind === "approve" || modal.kind === "reject"
+      ? modal.request
+      : null;
+  const detail = useChangeRequestDetail(detailTarget, modal.kind === "detail" || modal.kind === "approve");
+  const detailsState: DetailsState = {
+    isLoading: detail.isLoading,
+    error: detail.error ? getErrorMessage(detail.error, "Could not load the request details.") : null,
+    onRetry: () => void detail.refetch(),
+  };
+  const modalRequest = detail.request ?? detailTarget;
+
+  const closeModal = () => setModal({ kind: "none" });
 
   // Handlers
   const handleTabChange = (tab: TabType) => {
-    setActiveTab(tab);
-    setSelectedRows([]);
-    setPage(1);
-    setFilters({}); // Reset filters when switching tabs
+    resetSelection();
+    // Filters belong to a tab; switching clears them
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams();
+        if (tab === "history") next.set("tab", "history");
+        const keepPerPage = current.get("per_page");
+        if (keepPerPage) next.set("per_page", keepPerPage);
+        return next;
+      },
+      { replace: true },
+    );
   };
 
-  const handleFiltersChange = (
-    newFilters: ChangeRequestFilters & { search?: string },
-  ) => {
-    setFilters(newFilters);
-    setPage(1);
+  const handleFiltersChange = (newFilters: ChangeRequestFilters) => {
+    resetSelection();
+    updateParams({
+      search: newFilters.search,
+      type: activeTab === "pending" ? newFilters.type : undefined,
+      status: activeTab === "history" ? newFilters.status : undefined,
+    });
   };
 
-  const handleClearFilters = () => {
-    setFilters({});
-    setPage(1);
-  };
+  const handleClearFilters = () => handleFiltersChange({});
 
   const handlePageChange = (newPage: number) => {
-    setPage(newPage);
-    setSelectedRows([]);
+    resetSelection();
+    updateParams({ page: newPage });
   };
 
-  // View request details
-  const handleView = (request: ChangeRequest) => {
-    setSelectedRequest(request);
-    setIsDetailModalOpen(true);
+  const handleSortingChange = (next: SortingState) => {
+    resetSelection();
+    const first = next[0];
+    updateParams({
+      sort: first?.id,
+      dir: first ? (first.desc ? undefined : "asc") : undefined,
+    });
   };
 
-  // Open approve modal
-  const handleApprove = (request: ChangeRequest) => {
-    setSelectedRequest(request);
-    setIsApproveModalOpen(true);
-  };
+  const handleView = useCallback((request: ChangeRequest) => {
+    setModal({ kind: "detail", request });
+  }, []);
+  const handleApprove = useCallback((request: ChangeRequest) => {
+    setModal({ kind: "approve", request });
+  }, []);
+  const handleReject = useCallback((request: ChangeRequest) => {
+    setModal({ kind: "reject", request });
+  }, []);
+
+  const dropFromSelection = (ids: number[]) =>
+    setSelectedRows((current) => current.filter((id) => !ids.includes(id)));
 
   // Confirm approval
   const handleConfirmApprove = () => {
-    if (!selectedRequest) return;
+    if (modal.kind !== "approve") return;
+    const { request } = modal;
 
-    approveRequest.mutate(selectedRequest.id, {
+    approveRequest.mutate(request.id, {
       onSuccess: () => {
         toast.success("Request approved successfully");
-        setIsApproveModalOpen(false);
-        setSelectedRequest(null);
-        refetch();
+        dropFromSelection([request.id]);
+        closeModal();
       },
-      onError: (error) => {
-        toast.error(error?.message || "Failed to approve request");
+      onError: (mutationError) => {
+        toast.error(getErrorMessage(mutationError, "Failed to approve request"));
+        // Already handled by someone else: nothing left to do here, the list refreshes
+        if (isStaleRequestError(mutationError)) {
+          dropFromSelection([request.id]);
+          closeModal();
+        }
       },
     });
   };
 
-  // Open reject modal
-  const handleReject = (request: ChangeRequest) => {
-    setSelectedRequest(request);
-    setIsRejectModalOpen(true);
-  };
+  // Confirm rejection. Resolves when done; rejects to keep the form open with the error shown.
+  const handleConfirmReject = async (reason: string) => {
+    if (modal.kind !== "reject") return;
+    const { request } = modal;
 
-  // Confirm rejection
-  const handleConfirmReject = (reason: string) => {
-    if (!selectedRequest) return;
-
-    rejectRequest.mutate(
-      { id: selectedRequest.id, data: { reason } },
-      {
-        onSuccess: () => {
-          toast.success("Request rejected successfully");
-          setIsRejectModalOpen(false);
-          setSelectedRequest(null);
-          refetch();
-        },
-        onError: (error) => {
-          toast.error(error?.message || "Failed to reject request");
-        },
-      },
-    );
-  };
-
-  // Bulk approve
-  const handleBulkApprove = () => {
-    if (selectedRows.length === 0) return;
-
-    if (
-      !window.confirm(
-        `Are you sure you want to approve ${selectedRows.length} request(s)?`,
-      )
-    ) {
-      return;
+    try {
+      await rejectRequest.mutateAsync({ id: request.id, data: { reason } });
+      toast.success("Request rejected successfully");
+      dropFromSelection([request.id]);
+      closeModal();
+    } catch (mutationError) {
+      if (isStaleRequestError(mutationError)) {
+        toast.error(getErrorMessage(mutationError, "Failed to reject request"));
+        dropFromSelection([request.id]);
+        closeModal();
+        return;
+      }
+      throw mutationError;
     }
+  };
+
+  /** Report a bulk result; failed requests stay selected with their reasons listed. */
+  const reportBulkResult = (result: BulkActionResult, verb: "approved" | "rejected") => {
+    if (result.succeeded.length > 0) {
+      toast.success(
+        `${result.succeeded.length} of ${result.total} requests ${verb} successfully`,
+      );
+    }
+    if (result.failed.length > 0) {
+      toast.warning(
+        `${result.failed.length} request${result.failed.length === 1 ? "" : "s"} could not be ${verb}. See the details above the table.`,
+      );
+    }
+    setBulkFailures(result.failed);
+    setSelectedRows(result.failed.map((failure) => failure.id));
+  };
+
+  const handleConfirmBulkApprove = () => {
+    if (selectedRows.length === 0) return;
 
     bulkApprove.mutate(selectedRows, {
       onSuccess: (result) => {
-        toast.success(
-          `${result.succeeded} of ${result.total} requests approved successfully`,
-        );
-        if (result.failed > 0) {
-          toast.warning(`${result.failed} requests failed to approve`);
-        }
-        setSelectedRows([]);
-        refetch();
+        reportBulkResult(result, "approved");
+        closeModal();
       },
-      onError: (error) => {
-        toast.error(error?.message || "Failed to bulk approve requests");
+      onError: (mutationError) => {
+        toast.error(getErrorMessage(mutationError, "Failed to bulk approve requests"));
       },
     });
   };
 
-  // Bulk reject (with a common reason)
-  const handleBulkReject = () => {
+  const handleConfirmBulkReject = async (reason: string) => {
     if (selectedRows.length === 0) return;
-
-    const reason = window.prompt(
-      `Enter rejection reason for ${selectedRows.length} request(s):`,
-    );
-    if (!reason || reason.trim().length < 10) {
-      toast.warning(
-        "Please provide a valid rejection reason (at least 10 characters)",
-      );
-      return;
-    }
-
-    bulkReject.mutate(
-      { ids: selectedRows, reason: reason.trim() },
-      {
-        onSuccess: (result) => {
-          toast.success(
-            `${result.succeeded} of ${result.total} requests rejected successfully`,
-          );
-          if (result.failed > 0) {
-            toast.warning(`${result.failed} requests failed to reject`);
-          }
-          setSelectedRows([]);
-          refetch();
-        },
-        onError: (error) => {
-          toast.error(error?.message || "Failed to bulk reject requests");
-        },
-      },
-    );
+    const result = await bulkReject.mutateAsync({ ids: selectedRows, reason });
+    reportBulkResult(result, "rejected");
+    closeModal();
   };
 
-  // Pagination data
-  const totalPages = data?.last_page || 1;
-  const currentPage = data?.current_page || 1;
-  const total = data?.total || 0;
+  const selectedRequests = useMemo(
+    () => rows.filter((row) => selectedRows.includes(row.id)),
+    [rows, selectedRows],
+  );
+
+  const busyIds = useMemo(() => {
+    const ids: number[] = [];
+    if (approveRequest.isPending && approveRequest.variables) ids.push(approveRequest.variables);
+    if (rejectRequest.isPending && rejectRequest.variables) ids.push(rejectRequest.variables.id);
+    if (bulkApprove.isPending && bulkApprove.variables) ids.push(...bulkApprove.variables);
+    if (bulkReject.isPending && bulkReject.variables) ids.push(...bulkReject.variables.ids);
+    return ids;
+  }, [
+    approveRequest.isPending,
+    approveRequest.variables,
+    rejectRequest.isPending,
+    rejectRequest.variables,
+    bulkApprove.isPending,
+    bulkApprove.variables,
+    bulkReject.isPending,
+    bulkReject.variables,
+  ]);
+
+  const isBulkBusy = bulkApprove.isPending || bulkReject.isPending;
+  const listErrorMessage = isError
+    ? getErrorMessage(error, "The approval requests could not be loaded.")
+    : null;
 
   return (
     <div>
@@ -314,15 +391,21 @@ const Approvals = () => {
                 id="perPage"
                 value={perPage}
                 onChange={(e) => {
-                  setPerPage(Number(e.target.value));
-                  setPage(1);
+                  resetSelection();
+                  updateParams({
+                    per_page:
+                      Number(e.target.value) === DEFAULT_PER_PAGE
+                        ? undefined
+                        : Number(e.target.value),
+                  });
                 }}
-                className="bg-white not-first:px-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors"
+                className="bg-white px-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors"
               >
-                <option value="5">5</option>
-                <option value="10">10</option>
-                <option value="25">25</option>
-                <option value="50">50</option>
+                {PER_PAGE_OPTIONS.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
               </select>
               <span className="text-sm text-slate-600">per page</span>
             </div>
@@ -331,8 +414,14 @@ const Approvals = () => {
 
         {/* Tabs */}
         <div className="mb-6">
-          <div className="flex gap-1 p-1 bg-white border rounded-lg shadow-sm border-slate-200">
+          <div
+            role="tablist"
+            className="flex gap-1 p-1 bg-white border rounded-lg shadow-sm border-slate-200"
+          >
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "pending"}
               onClick={() => handleTabChange("pending")}
               className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-all ${
                 activeTab === "pending"
@@ -350,11 +439,14 @@ const Approvals = () => {
                       : "bg-amber-100 text-amber-800"
                   }`}
                 >
-                  {pendingCount}
+                  {formatNumberWithCommas(pendingCount)}
                 </span>
               )}
             </button>
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "history"}
               onClick={() => handleTabChange("history")}
               className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-all ${
                 activeTab === "history"
@@ -377,6 +469,45 @@ const Approvals = () => {
           />
         </div>
 
+        {/* Bulk failures: which requests were skipped and why */}
+        {bulkFailures.length > 0 && (
+          <div
+            role="alert"
+            className="p-4 mb-4 border rounded-lg border-amber-200 bg-amber-50"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-5 h-5 mt-0.5 text-amber-500 shrink-0" />
+                <div>
+                  <p className="text-sm font-medium text-amber-900">
+                    {bulkFailures.length} request
+                    {bulkFailures.length === 1 ? " was" : "s were"} not processed
+                  </p>
+                  <ul className="mt-1 space-y-0.5 text-sm text-amber-800">
+                    {bulkFailures.slice(0, 10).map((failure) => (
+                      <li key={failure.id}>
+                        <span className="font-mono">#{failure.id}</span>:{" "}
+                        {failure.message}
+                      </li>
+                    ))}
+                    {bulkFailures.length > 10 && (
+                      <li>…and {bulkFailures.length - 10} more</li>
+                    )}
+                  </ul>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkFailures([])}
+                className="p-1 rounded text-amber-700 hover:bg-amber-100"
+                aria-label="Dismiss"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Bulk actions bar */}
         {selectedRows.length > 0 && activeTab === "pending" && (
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 mb-4 border rounded-lg bg-ncos-green-50 border-ncos-green-200">
@@ -387,7 +518,8 @@ const Approvals = () => {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => setSelectedRows([])}
+                onClick={resetSelection}
+                disabled={isBulkBusy}
                 className="flex-1 sm:flex-none"
               >
                 Clear Selection
@@ -395,8 +527,8 @@ const Approvals = () => {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={handleBulkReject}
-                disabled={bulkReject.isPending}
+                onClick={() => setModal({ kind: "bulk-reject" })}
+                disabled={isBulkBusy}
                 className="text-red-600 border-red-200 hover:bg-red-50 flex-1 sm:flex-none"
               >
                 <Trash2 className="w-4 h-4 mr-1" />
@@ -404,8 +536,8 @@ const Approvals = () => {
               </Button>
               <Button
                 size="sm"
-                onClick={handleBulkApprove}
-                disabled={bulkApprove.isPending}
+                onClick={() => setModal({ kind: "bulk-approve" })}
+                disabled={isBulkBusy}
                 className="bg-emerald-600 hover:bg-emerald-700 flex-1 sm:flex-none"
               >
                 <CheckCircle className="w-4 h-4 mr-1" />
@@ -415,16 +547,35 @@ const Approvals = () => {
           </div>
         )}
 
+        {/* A background refresh failed: keep the rows, say so */}
+        {isError && rows.length > 0 && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 p-3 mb-4 text-sm border rounded-lg border-red-200 bg-red-50 text-red-700"
+          >
+            <span>{listErrorMessage} Showing the last loaded results.</span>
+            <Button size="sm" variant="outline" onClick={() => refetch()}>
+              Try again
+            </Button>
+          </div>
+        )}
+
         {/* Table */}
         <div className="mb-4">
           <ApprovalsTable
-            data={filteredData}
+            data={rows}
             isLoading={isLoading}
+            isFetching={isFetching && !isLoading}
+            errorMessage={listErrorMessage}
+            onRetry={() => refetch()}
             onView={handleView}
             onApprove={handleApprove}
             onReject={handleReject}
             selectedRows={selectedRows}
             onSelectRows={setSelectedRows}
+            sorting={sorting}
+            onSortingChange={handleSortingChange}
+            busyIds={busyIds}
             showActions={activeTab === "pending"}
           />
         </div>
@@ -432,7 +583,7 @@ const Approvals = () => {
         {/* Pagination */}
         {!isLoading && totalPages > 1 && (
           <Pagination
-            currentPage={currentPage}
+            currentPage={Math.min(page, totalPages)}
             totalPages={totalPages}
             onPageChange={handlePageChange}
             isLoading={isFetching}
@@ -441,36 +592,45 @@ const Approvals = () => {
 
         {/* Request Detail Modal */}
         <RequestDetailModal
-          isOpen={isDetailModalOpen}
-          onClose={() => {
-            setIsDetailModalOpen(false);
-            setSelectedRequest(null);
-          }}
-          request={selectedRequest}
+          isOpen={modal.kind === "detail"}
+          onClose={closeModal}
+          request={modal.kind === "detail" ? modalRequest : null}
+          detailsState={detailsState}
         />
 
         {/* Approve Modal */}
         <ApproveModal
-          isOpen={isApproveModalOpen}
-          onClose={() => {
-            setIsApproveModalOpen(false);
-            setSelectedRequest(null);
-          }}
-          request={selectedRequest}
+          isOpen={modal.kind === "approve"}
+          onClose={closeModal}
+          request={modal.kind === "approve" ? modalRequest : null}
           onConfirm={handleConfirmApprove}
           isLoading={approveRequest.isPending}
+          detailsState={detailsState}
         />
 
         {/* Reject Modal */}
         <RejectModal
-          isOpen={isRejectModalOpen}
-          onClose={() => {
-            setIsRejectModalOpen(false);
-            setSelectedRequest(null);
-          }}
-          request={selectedRequest}
+          isOpen={modal.kind === "reject"}
+          onClose={closeModal}
+          request={modal.kind === "reject" ? modal.request : null}
           onConfirm={handleConfirmReject}
           isLoading={rejectRequest.isPending}
+        />
+
+        {/* Bulk modals */}
+        <BulkApproveModal
+          isOpen={modal.kind === "bulk-approve"}
+          onClose={closeModal}
+          requests={selectedRequests}
+          onConfirm={handleConfirmBulkApprove}
+          isLoading={bulkApprove.isPending}
+        />
+        <RejectModal
+          isOpen={modal.kind === "bulk-reject"}
+          onClose={closeModal}
+          bulkCount={modal.kind === "bulk-reject" ? selectedRows.length : 0}
+          onConfirm={handleConfirmBulkReject}
+          isLoading={bulkReject.isPending}
         />
       </div>
     </div>

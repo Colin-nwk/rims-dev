@@ -116,8 +116,6 @@ export default function CareerHistoryCreate() {
 
     if (fieldChanged === "present_rank") {
       return extractId(staff.present_rank);
-    } else if (fieldChanged === "present_command") {
-      return extractId(staff.present_command);
     }
     return "";
   }, [fieldChanged, staff]);
@@ -131,13 +129,6 @@ export default function CareerHistoryCreate() {
         (r) => String(r.id) === currentOldValueId,
       );
       return rank?.title || "";
-    }
-
-    if (fieldChanged === "present_command" && genericData?.states) {
-      const state = genericData.states.find(
-        (s) => String(s.id) === currentOldValueId,
-      );
-      return state?.state || "";
     }
 
     return "";
@@ -240,7 +231,6 @@ export default function CareerHistoryCreate() {
               >
                 <option value="">Select type</option>
                 <option value="present_rank">Rank Change</option>
-                <option value="present_command">Command Change</option>
               </SelectField>
 
               {/* Current Value - shows current value based on field type (read-only) */}
@@ -251,17 +241,6 @@ export default function CareerHistoryCreate() {
                   </label>
                   <div className="flex h-10 w-full items-center rounded-md border bg-slate-50 px-3 py-2 text-sm text-slate-700 border-slate-300">
                     {currentOldValueName || "No current rank"}
-                  </div>
-                </div>
-              )}
-
-              {fieldChanged === "present_command" && (
-                <div className="w-full space-y-1.5">
-                  <label className="block text-sm font-medium text-slate-700">
-                    Current Command (State)
-                  </label>
-                  <div className="flex h-10 w-full items-center rounded-md border bg-slate-50 px-3 py-2 text-sm text-slate-700 border-slate-300">
-                    {currentOldValueName || "No current command"}
                   </div>
                 </div>
               )}
@@ -287,25 +266,6 @@ export default function CareerHistoryCreate() {
                     .map((rank) => (
                       <option key={rank.id} value={rank.title}>
                         {rank.title}
-                      </option>
-                    ))}
-                </SelectField>
-              )}
-
-              {fieldChanged === "present_command" && (
-                <SelectField
-                  label="New Command (State)"
-                  required
-                  value={newValue}
-                  onChange={(event) => setNewValue(event.target.value)}
-                  disabled={isLoading}
-                >
-                  <option value="">Select new command</option>
-                  {genericData?.states
-                    ?.filter((state) => String(state.id) !== currentOldValueId)
-                    .map((state) => (
-                      <option key={state.id} value={state.state}>
-                        {state.state}
                       </option>
                     ))}
                 </SelectField>

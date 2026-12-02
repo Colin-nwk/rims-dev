@@ -5,6 +5,7 @@ namespace App\Http\Controllers\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreStaffRequest;
 use App\Http\Requests\UpdateStaffRequest;
+use App\Models\ChangeRequest;
 use App\Models\Staff;
 use App\Services\ChangeRequestService;
 use App\Traits\ApiResponseTrait;
@@ -33,7 +34,7 @@ class StaffController extends Controller
     public function index(Request $request)
     {
         $this->authorize('staff.view');
-        $staff = $this->staffService->allWithRelationships($request->all());
+        $staff = $this->staffService->directoryPage($request->all());
 
         return $this->collectionResponse($staff);
     }
@@ -81,7 +82,7 @@ class StaffController extends Controller
 
             return $this->successResponse($changeRequest, 'Staff creation request submitted for approval.', 201);
         } catch (\Exception $e) {
-            return $this->errorResponse($e->getMessage());
+            return $this->exceptionResponse($e, 'We could not submit this request. Please try again.');
         }
     }
 
@@ -99,9 +100,9 @@ class StaffController extends Controller
             'details',
             'education',
             'roles',
-            'assignedState',
-            'initialCommand',
-            'presentCommand',
+            'postingState',
+            'zone',
+            'prisonRelation',
             'documents',
             'presentRank',
             'initialRank',
@@ -203,39 +204,85 @@ class StaffController extends Controller
 
             return $this->successResponse($responses, 'Staff update request(s) submitted for approval.');
         } catch (\Exception $e) {
-            return $this->errorResponse($e->getMessage());
+            return $this->exceptionResponse($e, 'We could not submit this request. Please try again.');
         }
     }
 
-    public function destroy(Staff $staff)
+    /**
+     * Submit a staff deletion for approval. The record is only deleted when the request is approved.
+     */
+    public function destroy(Request $request, Staff $staff)
     {
         $this->authorize('staff.delete');
-        $staff->delete();
 
-        return response()->noContent();
+        try {
+            $pending = ChangeRequest::query()
+                ->where('model_type', Staff::class)
+                ->where('model_id', $staff->id)
+                ->where('type', 'DELETE')
+                ->where('status', 'PENDING')
+                ->exists();
+
+            if ($pending) {
+                return $this->errorResponse('A deletion request for this staff member is already pending approval.', 422);
+            }
+
+            $changeRequest = $this->changeRequestService->submit(
+                Staff::class,
+                'DELETE',
+                [
+                    'service_no' => $staff->service_no,
+                    'surname' => $staff->surname,
+                    'first_name' => $staff->first_name,
+                    'other_names' => $staff->other_names,
+                ],
+                $request->user(),
+                $staff->service_no,
+                $staff->id
+            );
+
+            return $this->successResponse($changeRequest, 'Staff deletion submitted for approval.', 202);
+        } catch (\Exception $e) {
+            return $this->exceptionResponse($e, 'We could not submit this request. Please try again.');
+        }
     }
 
+    /**
+     * Public ID card verification (QR code scans). Anyone can call this, so it leaves out the
+     * identifiers used to verify a staff member's identity (IPPIS, date of birth).
+     */
     public function idCard(string $serviceNo)
     {
-        $staff = Staff::with([
-            'assignedState',
-            'presentRank',
-            'initialRank',
-            // 'details',
-            // 'education',
-            // 'roles',
-            // 'initialCommand',
-            // 'presentCommand',
-            // 'documents'
-        ])->where('service_no', $serviceNo)->first();
+        $staff = Staff::with(['postingState', 'presentRank', 'initialRank'])
+            ->where('service_no', $serviceNo)
+            ->first();
 
         if (! $staff) {
             return $this->errorResponse('Staff not found.', 404);
         }
 
-        return $this->successResponse([
+        return $this->successResponse($this->idCardPayload($staff, includePrivate: false));
+    }
+
+    /**
+     * Full ID card data for printing the card (signed-in users with staff view access).
+     */
+    public function printableIdCard(Staff $staff)
+    {
+        $this->authorize('staff.view');
+
+        $staff->loadMissing(['postingState', 'presentRank', 'initialRank']);
+
+        return $this->successResponse($this->idCardPayload($staff, includePrivate: true));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function idCardPayload(Staff $staff, bool $includePrivate): array
+    {
+        $payload = [
             'service_no' => $staff->service_no,
-            'ippis' => $staff->ippis,
             'surname' => $staff->surname,
             'first_name' => $staff->first_name,
             'other_names' => $staff->other_names,
@@ -243,67 +290,160 @@ class StaffController extends Controller
             'present_rank_name' => $staff->present_rank_name,
             'initial_rank' => $staff->initial_rank,
             'initial_rank_name' => $staff->initial_rank_name,
-            'dob' => $staff->dob?->format('Y-m-d'),
             'photo' => $staff->photo,
             'status' => $staff->status,
             'sex' => $staff->sex,
-            'assigned_state_name' => $staff->assignedState?->state,
+            'posting_state_name' => $staff->postingState?->state,
             'station' => $staff->station,
             'updated_at' => $staff->updated_at,
-        ]);
+        ];
+
+        if ($includePrivate) {
+            $payload['ippis'] = $staff->ippis;
+            $payload['dob'] = $staff->dob?->format('Y-m-d');
+        }
+
+        return $payload;
     }
 
     /**
      * Serve staff photo with CORS headers for ID card generation
      * This endpoint serves photos through Laravel so CORS middleware is applied
      */
-    public function servePhoto(string $path)
+    /**
+     * Thumbnail widths the photo endpoint will generate (?w=96).
+     */
+    private const PHOTO_THUMB_WIDTHS = [64, 96, 128, 160, 256];
+
+    public function servePhoto(Request $request, string $path)
     {
         // Sanitize path to prevent directory traversal
         $path = str_replace(['..', '//'], '', $path);
 
         // Only allow serving from photos directory
-        if (!str_starts_with($path, 'photos/')) {
-            $path = 'photos/' . $path;
+        if (! str_starts_with($path, 'photos/')) {
+            $path = 'photos/'.$path;
         }
 
-        // Check if file exists in public storage
-        if (!Storage::disk('public')->exists($path)) {
+        $disk = Storage::disk('public');
+        $width = (int) $request->query('w', 0);
+        $bytes = null;
+
+        if (in_array($width, self::PHOTO_THUMB_WIDTHS, true) && ! str_starts_with($path, 'photos/thumbs/')) {
+            $thumbPath = 'photos/thumbs/'.$width.'/'.str_replace('/', '_', substr($path, strlen('photos/'))).'.jpg';
+            $bytes = $this->readStoredFile($disk, $thumbPath);
+
+            if ($bytes === null) {
+                $original = $this->readStoredFile($disk, $path);
+                if ($original === null) {
+                    abort(404, 'Photo not found');
+                }
+
+                $thumbnail = $this->makePhotoThumbnail($original, $width);
+                if ($thumbnail !== null) {
+                    try {
+                        $disk->put($thumbPath, $thumbnail);
+                    } catch (\Throwable $e) {
+                        report($e);
+                    }
+                }
+                $bytes = $thumbnail ?? $original;
+            }
+        } else {
+            $bytes = $this->readStoredFile($disk, $path);
+        }
+
+        if ($bytes === null) {
             abort(404, 'Photo not found');
         }
 
-        $file = Storage::disk('public')->get($path);
-        $mimeType = Storage::disk('public')->mimeType($path);
+        $mimeType = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes) ?: 'application/octet-stream';
 
-        return response($file, 200)
+        return response($bytes, 200)
             ->header('Content-Type', $mimeType)
             ->header('Cache-Control', 'public, max-age=31536000');
     }
 
     /**
-     * Serve an uploaded file (education certificates, staff documents) from the
-     * public disk, so it works with local storage and R2 alike.
+     * Read a file in a single storage call; null when it does not exist.
      */
-    public function serveFile(string $path)
+    private function readStoredFile(\Illuminate\Contracts\Filesystem\Filesystem $disk, string $path): ?string
     {
-        $path = ltrim(str_replace(['..', '//', '\\'], '', $path), '/');
-
-        $allowed = ['photos/', 'education/', 'staff/education/', 'staff/documents/'];
-        $ok = false;
-        foreach ($allowed as $prefix) {
-            if (str_starts_with($path, $prefix)) {
-                $ok = true;
-                break;
-            }
+        try {
+            $contents = $disk->get($path);
+        } catch (\Throwable) {
+            return null;
         }
 
-        if (! $ok || ! Storage::disk('public')->exists($path)) {
-            abort(404, 'File not found');
+        return is_string($contents) ? $contents : null;
+    }
+
+    /**
+     * Scale a photo so its shorter side is $width (JPEG). Returns null when the image
+     * is already small enough or cannot be processed, so the original is served.
+     */
+    private function makePhotoThumbnail(string $bytes, int $width): ?string
+    {
+        if (! function_exists('imagecreatefromstring')) {
+            return null;
         }
 
-        return response(Storage::disk('public')->get($path), 200)
-            ->header('Content-Type', Storage::disk('public')->mimeType($path) ?: 'application/octet-stream')
-            ->header('Cache-Control', 'public, max-age=31536000');
+        $source = @imagecreatefromstring($bytes);
+        if ($source === false) {
+            return null;
+        }
+
+        $source = $this->applyExifOrientation($source, $bytes);
+        $sourceWidth = imagesx($source);
+        $sourceHeight = imagesy($source);
+        $scale = $width / min($sourceWidth, $sourceHeight);
+
+        if ($scale >= 1) {
+            imagedestroy($source);
+
+            return null;
+        }
+
+        $targetWidth = max(1, (int) round($sourceWidth * $scale));
+        $targetHeight = max(1, (int) round($sourceHeight * $scale));
+        $target = imagecreatetruecolor($targetWidth, $targetHeight);
+        imagefill($target, 0, 0, imagecolorallocate($target, 255, 255, 255));
+        imagecopyresampled($target, $source, 0, 0, 0, 0, $targetWidth, $targetHeight, $sourceWidth, $sourceHeight);
+
+        ob_start();
+        imagejpeg($target, null, 82);
+        $jpeg = (string) ob_get_clean();
+
+        imagedestroy($source);
+        imagedestroy($target);
+
+        return $jpeg !== '' ? $jpeg : null;
+    }
+
+    /**
+     * Phone photos store rotation in EXIF; GD drops it, so apply it before resizing.
+     */
+    private function applyExifOrientation(\GdImage $image, string $bytes): \GdImage
+    {
+        if (! function_exists('exif_read_data') || ! str_starts_with($bytes, "\xFF\xD8")) {
+            return $image;
+        }
+
+        $exif = @exif_read_data('data://image/jpeg;base64,'.base64_encode($bytes));
+        $angle = match ((int) ($exif['Orientation'] ?? 1)) {
+            3 => 180,
+            6 => -90,
+            8 => 90,
+            default => 0,
+        };
+
+        if ($angle === 0) {
+            return $image;
+        }
+
+        $rotated = imagerotate($image, $angle, 0);
+
+        return $rotated !== false ? $rotated : $image;
     }
 
     public function assignRole(Request $request, Staff $staff)
@@ -356,7 +496,10 @@ class StaffController extends Controller
             'directorate_id',
             'staff_status_id',
             'duty',
-            'assigned_state',
+            'posting_category',
+            'station',
+            'posting_state_id',
+            'zone_id',
             'prison',
             'date_of_first_appointment',
             'present_appointment_date',
@@ -401,7 +544,7 @@ class StaffController extends Controller
         $this->authorize('staff.edit');
 
         $request->validate([
-            'password' => 'required|string|min:8|confirmed',
+            'password' => 'required|string|min:5|confirmed',
         ]);
 
         $staff->update([

@@ -41,7 +41,7 @@ class ScopedAuthorizationTest extends TestCase
         $user->roles()->attach($role);
 
         // Setup Target Resource
-        $target = Staff::factory()->create(['prison' => $prison->id, 'assigned_state' => $state->id, 'zone_id' => $zone->id]);
+        $target = Staff::factory()->create(['prison' => $prison->id, 'posting_state_id' => $state->id, 'zone_id' => $zone->id]);
 
         // Re-boot gates
         (new AppServiceProvider($this->app))->boot();
@@ -148,8 +148,8 @@ class ScopedAuthorizationTest extends TestCase
         $user->roles()->attach($role);
 
         // Targets
-        $targetInStateA = Staff::factory()->create(['assigned_state' => $stateA->id, 'prison' => $prisonInStateA->id]);
-        $targetInStateB = Staff::factory()->create(['assigned_state' => $stateB->id, 'prison' => $prisonInStateB->id]);
+        $targetInStateA = Staff::factory()->create(['posting_state_id' => $stateA->id, 'prison' => $prisonInStateA->id]);
+        $targetInStateB = Staff::factory()->create(['posting_state_id' => $stateB->id, 'prison' => $prisonInStateB->id]);
 
         // Re-boot gates
         (new \App\Providers\AppServiceProvider($this->app))->boot();

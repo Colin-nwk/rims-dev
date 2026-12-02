@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\StatisticsService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -19,7 +20,7 @@ class Staff extends Authenticatable
     {
         parent::boot();
 
-        // Track initial rank and command when staff is first created
+        // Track initial rank when staff is first created
         static::created(function ($staff) {
             $changedBy = self::getAuthenticatedUserId();
             $careerRecords = [];
@@ -43,37 +44,17 @@ class Staff extends Authenticatable
                 ];
             }
 
-            // Track initial command if provided
-            if ($staff->present_command) {
-                // Load the relationship to get command name
-                $staff->load('presentCommand');
-                $commandName = $staff->presentCommand?->state ?? $staff->present_command;
-
-                $careerRecords[] = [
-                    'service_no' => $staff->service_no,
-                    'field_changed' => 'present_command',
-                    'old_value' => null,
-                    'new_value' => $commandName,
-                    'effective_date' => now(),
-                    'reason' => 'Initial command assignment',
-                    'changed_by' => $changedBy,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ];
-            }
-
             // Bulk insert for better performance
             if (! empty($careerRecords)) {
                 StaffCareer::insert($careerRecords);
             }
         });
 
-        // Track changes to rank and command when staff is updated
+        // Track changes to rank when staff is updated (posting movements live in staff_postings)
         static::updating(function ($staff) {
             $changes = $staff->getDirty();
 
-            // Check if rank or command fields have changed
-            if (! isset($changes['present_rank']) && ! isset($changes['present_command'])) {
+            if (! isset($changes['present_rank'])) {
                 return;
             }
 
@@ -109,41 +90,14 @@ class Staff extends Authenticatable
                 ];
             }
 
-            // Handle command changes
-            if (isset($changes['present_command'])) {
-                // Get old command name using relationship
-                $oldCommandName = null;
-                if ($staff->getOriginal('present_command')) {
-                    // Load the original relationship
-                    $oldCommand = State::find($staff->getOriginal('present_command'));
-                    $oldCommandName = $oldCommand?->state ?? $staff->getOriginal('present_command');
-                }
-
-                // Get new command name using relationship
-                $newCommandName = null;
-                if ($changes['present_command']) {
-                    $newCommand = State::find($changes['present_command']);
-                    $newCommandName = $newCommand?->state ?? $changes['present_command'];
-                }
-
-                $careerRecords[] = [
-                    'service_no' => $staff->service_no,
-                    'field_changed' => 'present_command',
-                    'old_value' => $oldCommandName,
-                    'new_value' => $newCommandName,
-                    'effective_date' => now(),
-                    'reason' => 'Command update',
-                    'changed_by' => $changedBy,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ];
-            }
-
-            // Bulk insert for better performance when both rank and command change
+            // Bulk insert
             if (! empty($careerRecords)) {
                 StaffCareer::insert($careerRecords);
             }
         });
+
+        static::saved(fn () => StatisticsService::flushCache());
+        static::deleted(fn () => StatisticsService::flushCache());
     }
 
     /**
@@ -167,8 +121,9 @@ class Staff extends Authenticatable
         'email',
         'password',
         'phone_number',
-        'assigned_state',
         'prison',
+        'posting_category',
+        'posting_state_id',
         'surname',
         'first_name',
         'other_names',
@@ -181,8 +136,6 @@ class Staff extends Authenticatable
         'date_of_first_appointment',
         'present_appointment_date',
         'command_post_date',
-        'initial_command',
-        'present_command',
         'station',
         'state_of_origin',
         'lga',
@@ -234,7 +187,8 @@ class Staff extends Authenticatable
 
     public $filterable = [
         'status',
-        'assigned_state',
+        'posting_state_id',
+        'posting_category',
         'prison',
         'sex',
         'initial_rank',
@@ -259,25 +213,49 @@ class Staff extends Authenticatable
     }
 
     /**
-     * Filter by assigned_state (FK to states.id).
+     * Filter by posting_state_id (FK to states.id).
      * Accepts a numeric id from the client, or a state name (legacy / wrong client).
      */
-    public function filterAssignedState($query, $value): void
+    public function filterPostingStateId($query, $value): void
     {
         if ($value === '' || $value === null) {
             return;
         }
         if (is_numeric($value)) {
-            $query->where('assigned_state', (int) $value);
+            $query->where('posting_state_id', (int) $value);
 
             return;
         }
         $stateId = State::query()->where('state', (string) $value)->value('id');
         if ($stateId) {
-            $query->where('assigned_state', $stateId);
+            $query->where('posting_state_id', $stateId);
         } else {
             $query->whereRaw('1 = 0');
         }
+    }
+
+    /**
+     * Filter by posting category; "none" matches staff who are not posted.
+     */
+    public function filterPostingCategory($query, $value): void
+    {
+        if ($value === '' || $value === null) {
+            return;
+        }
+        if ($value === 'none') {
+            $query->whereNull('posting_category');
+
+            return;
+        }
+        $query->where('posting_category', $value);
+    }
+
+    /**
+     * Legacy alias: assigned_state was replaced by the derived posting state.
+     */
+    public function filterAssignedState($query, $value): void
+    {
+        $this->filterPostingStateId($query, $value);
     }
 
     /**
@@ -342,24 +320,19 @@ class Staff extends Authenticatable
         return $this->hasOne(StaffPosting::class, 'service_no', 'service_no')->where('status', 'active');
     }
 
-    public function assignedState()
+    public function postingState()
     {
-        return $this->belongsTo(State::class, 'assigned_state');
+        return $this->belongsTo(State::class, 'posting_state_id');
+    }
+
+    public function zone()
+    {
+        return $this->belongsTo(Zone::class, 'zone_id');
     }
 
     public function prisonRelation()
     {
         return $this->belongsTo(Prison::class, 'prison');
-    }
-
-    public function initialCommand()
-    {
-        return $this->belongsTo(State::class, 'initial_command');
-    }
-
-    public function presentCommand()
-    {
-        return $this->belongsTo(State::class, 'present_command');
     }
 
     public function initialRank()
@@ -414,5 +387,40 @@ class Staff extends Authenticatable
     public function getInitialRankNameAttribute(): ?string
     {
         return $this->initialRank?->title;
+    }
+
+    /**
+     * Staff columns that posting, document and qualification list rows show.
+     *
+     * @var list<string>
+     */
+    public const LIST_ROW_COLUMNS = ['id', 'service_no', 'surname', 'first_name', 'other_names', 'photo', 'present_rank', 'updated_at'];
+
+    /**
+     * Eager load for a related list: only the row columns and the present rank, in two queries.
+     *
+     * @return array<string, \Closure>
+     */
+    public static function listRowRelation(string $relation = 'staff'): array
+    {
+        return [
+            $relation => fn ($query) => $query->select(self::LIST_ROW_COLUMNS)->with('presentRank:id,title'),
+        ];
+    }
+
+    /**
+     * Serialize list-row staff with just the rank name, not the retirement and initial rank
+     * fields (those need columns and relations the list does not load).
+     *
+     * @param  iterable<\Illuminate\Database\Eloquent\Model>  $rows
+     */
+    public static function trimListRowAppends(iterable $rows, string $relation = 'staff'): void
+    {
+        foreach ($rows as $row) {
+            $staff = $row->getRelation($relation);
+            if ($staff instanceof self) {
+                $staff->setAppends(['present_rank_name'])->makeHidden('presentRank');
+            }
+        }
     }
 }

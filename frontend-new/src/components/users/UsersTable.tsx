@@ -1,340 +1,234 @@
-import React, { useState, useRef, useEffect, useMemo } from "react";
+import React from "react";
 import {
-  useReactTable,
-  getCoreRowModel,
-  getSortedRowModel,
-  type ColumnDef,
-  type SortingState,
-  type Table,
-  flexRender,
-} from "@tanstack/react-table";
-import {
-  ChevronUp,
   ChevronDown,
   ChevronsUpDown,
-  Eye,
+  ChevronUp,
+  Clock,
   Edit,
+  Eye,
+  Shield,
   Trash2,
   UserCog,
-  Shield,
-  Loader2,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import {
   type AdminUser,
-  getUserStatusColor,
+  type UserFilters,
   getUserInitials,
+  getUserStatusColor,
 } from "@/lib/api/users";
 
-// Separate component for the select all checkbox
-const SelectAllCheckbox: React.FC<{ table: Table<AdminUser> }> = ({
-  table,
-}) => {
-  const checkboxRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (checkboxRef.current) {
-      checkboxRef.current.indeterminate =
-        table.getIsSomeRowsSelected() && !table.getIsAllRowsSelected();
-    }
-  }, [table]);
-
-  return (
-    <input
-      ref={checkboxRef}
-      type="checkbox"
-      checked={table.getIsAllRowsSelected()}
-      onChange={table.getToggleAllRowsSelectedHandler()}
-      className="w-4 h-4 rounded border-slate-300 text-ncos-green-900 focus:ring-ncos-green-500"
-    />
-  );
-};
+type SortField = NonNullable<UserFilters["sort"]>;
 
 interface UsersTableProps {
   data: AdminUser[];
   isLoading?: boolean;
   currentUserId?: number;
+  sortField?: SortField;
+  sortDirection?: "asc" | "desc";
+  onSort?: (field: SortField) => void;
   onView?: (user: AdminUser) => void;
+  /** Omit a handler to hide that action (for example without the permission). */
   onEdit?: (user: AdminUser) => void;
   onDelete?: (user: AdminUser) => void;
   onManageRoles?: (user: AdminUser) => void;
-  selectedRows?: number[];
-  onSelectRows?: (ids: number[]) => void;
+}
+
+const thClass =
+  "px-4 py-3 text-xs font-medium tracking-wider text-left uppercase text-slate-700 whitespace-nowrap";
+const tdClass = "px-4 py-3 whitespace-nowrap";
+const iconButton =
+  "p-1.5 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ncos-green-500";
+
+const COLUMNS: Array<{ label: string; sortField?: SortField; className?: string }> = [
+  { label: "User", sortField: "name" },
+  { label: "Status", sortField: "status" },
+  { label: "Roles" },
+  { label: "Created", sortField: "created_at" },
+  { label: "Actions", className: "text-right" },
+];
+
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+function SkeletonRows() {
+  return (
+    <tbody className="divide-y divide-slate-100">
+      {[...Array(6)].map((_, rowIndex) => (
+        <tr key={rowIndex} className="animate-pulse" style={{ animationDelay: `${rowIndex * 75}ms` }}>
+          <td className={tdClass}>
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 shrink-0 rounded-full bg-slate-200" />
+              <div className="space-y-2">
+                <div className="h-4 w-32 rounded bg-slate-200" />
+                <div className="h-3 w-40 rounded bg-slate-100" />
+              </div>
+            </div>
+          </td>
+          <td className={tdClass}><div className="h-6 w-16 rounded-full bg-slate-100" /></td>
+          <td className={tdClass}><div className="h-6 w-24 rounded-full bg-violet-50" /></td>
+          <td className={tdClass}><div className="h-4 w-24 rounded bg-slate-200" /></td>
+          <td className={tdClass}><div className="ml-auto h-7 w-28 rounded-lg bg-slate-100" /></td>
+        </tr>
+      ))}
+    </tbody>
+  );
 }
 
 export const UsersTable: React.FC<UsersTableProps> = ({
   data,
   isLoading = false,
   currentUserId,
+  sortField,
+  sortDirection = "desc",
+  onSort,
   onView,
   onEdit,
   onDelete,
   onManageRoles,
-  onSelectRows,
 }) => {
-  const [sorting, setSorting] = useState<SortingState>([]);
-  const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
-
-  const columns = useMemo<ColumnDef<AdminUser>[]>(
-    () => [
-      // Selection column
-      {
-        id: "select",
-        header: ({ table }) => <SelectAllCheckbox table={table} />,
-        cell: ({ row }) => (
-          <input
-            type="checkbox"
-            checked={row.getIsSelected()}
-            onChange={row.getToggleSelectedHandler()}
-            className="w-4 h-4 rounded border-slate-300 text-ncos-green-900 focus:ring-ncos-green-500"
-          />
-        ),
-        enableSorting: false,
-        size: 40,
-      },
-      // User info column
-      {
-        id: "user",
-        header: "User",
-        accessorFn: (row) => row.name,
-        cell: ({ row }) => {
-          const isCurrentUser = currentUserId === row.original.id;
-          return (
-            <div className="flex items-center gap-3">
-              <div className="relative">
-                <div className="w-10 h-10 rounded-full bg-linear-to-br from-ncos-green-500 to-ncos-green-700 flex items-center justify-center text-white font-semibold text-sm">
-                  {getUserInitials(row.original.name)}
-                </div>
-                {isCurrentUser && (
-                  <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 bg-ncos-green-500 rounded-full border-2 border-white flex items-center justify-center">
-                    <span className="text-[8px] text-white font-bold">You</span>
-                  </div>
-                )}
-              </div>
-              <div>
-                <p className="font-medium text-slate-900 flex items-center gap-2">
-                  {row.original.name}
-                  {isCurrentUser && (
-                    <span className="text-xs px-1.5 py-0.5 bg-ncos-green-100 text-ncos-green-700 rounded font-medium">
-                      You
-                    </span>
-                  )}
-                </p>
-                <p className="text-sm text-slate-500">{row.original.email}</p>
-              </div>
-            </div>
-          );
-        },
-      },
-      // Status column
-      {
-        accessorKey: "status",
-        header: "Status",
-        cell: ({ row }) => (
-          <span
-            className={`px-2.5 py-1 rounded-full text-xs font-medium capitalize ${getUserStatusColor(
-              row.original.status,
-            )}`}
-          >
-            {row.original.status}
-          </span>
-        ),
-      },
-      // Roles column
-      {
-        id: "roles",
-        header: "Roles",
-        cell: ({ row }) => {
-          const roles = row.original.roles || [];
-          if (roles.length === 0) {
-            return (
-              <span className="text-sm text-slate-400 italic">No roles</span>
-            );
-          }
-          return (
-            <div className="flex gap-1 whitespace-nowrap">
-              {roles.slice(0, 2).map((role) => (
-                <span
-                  key={role.id}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-violet-100 text-violet-800"
-                >
-                  <Shield className="w-3 h-3" />
-                  {role.name}
-                </span>
-              ))}
-              {roles.length > 2 && (
-                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">
-                  +{roles.length - 2} more
-                </span>
-              )}
-            </div>
-          );
-        },
-      },
-      // Created date column
-      {
-        accessorKey: "created_at",
-        header: "Created",
-        cell: ({ row }) => (
-          <span className="text-sm text-slate-600">
-            {new Date(row.original.created_at).toLocaleDateString()}
-          </span>
-        ),
-      },
-      // Actions column
-      {
-        id: "actions",
-        header: "Actions",
-        cell: ({ row }) => {
-          const isCurrentUser = currentUserId === row.original.id;
-          return (
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => onView?.(row.original)}
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 transition-colors"
-                title="View Details"
-              >
-                <Eye className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => onEdit?.(row.original)}
-                className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600 transition-colors"
-                title="Edit User"
-              >
-                <Edit className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => onManageRoles?.(row.original)}
-                className="p-1.5 rounded-lg hover:bg-violet-50 text-violet-600 transition-colors"
-                title="Manage Roles"
-              >
-                <UserCog className="w-4 h-4" />
-              </button>
-              {!isCurrentUser && (
-                <button
-                  onClick={() => onDelete?.(row.original)}
-                  className="p-1.5 rounded-lg hover:bg-red-50 text-red-600 transition-colors"
-                  title="Delete"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          );
-        },
-        enableSorting: false,
-      },
-    ],
-    [currentUserId, onView, onEdit, onDelete, onManageRoles],
-  );
-
-  const table = useReactTable({
-    data,
-    columns,
-    state: {
-      sorting,
-      rowSelection,
-    },
-    enableRowSelection: true,
-    onSortingChange: setSorting,
-    onRowSelectionChange: setRowSelection,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getRowId: (row) => String(row.id),
-  });
-
-  // Sync selection with parent
-  useEffect(() => {
-    const selected = table
-      .getSelectedRowModel()
-      .rows.map((row) => row.original.id);
-    onSelectRows?.(selected);
-  }, [table, rowSelection, onSelectRows]);
-
-  if (isLoading) {
+  if (!isLoading && data.length === 0) {
     return (
-      <div className="bg-white rounded-xl border border-slate-200 p-12">
-        <div className="flex flex-col items-center justify-center text-slate-400">
-          <Loader2 className="w-8 h-8 animate-spin mb-2" />
-          <p>Loading users...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (data.length === 0) {
-    return (
-      <div className="bg-white rounded-xl border border-slate-200 p-12">
-        <div className="flex flex-col items-center justify-center text-slate-400">
-          <UserCog className="w-12 h-12 mb-3 opacity-50" />
-          <p className="font-medium">No users found</p>
-          <p className="text-sm mt-1">
-            Try adjusting your filters or create a new user
-          </p>
+      <div className="rounded-lg border border-slate-200 bg-white p-12 text-center">
+        <div className="flex flex-col items-center gap-3">
+          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-slate-100">
+            <UserCog className="h-8 w-8 text-slate-400" />
+          </div>
+          <div>
+            <h3 className="mb-1 text-lg font-medium text-slate-900">No users found</h3>
+            <p className="text-sm text-slate-500">Try adjusting your search or status filter</p>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
       <div className="overflow-x-auto">
         <table className="w-full">
-          <thead className="bg-slate-50 border-b border-slate-200">
-            {table.getHeaderGroups().map((headerGroup) => (
-              <tr key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
+          <thead className="border-b border-slate-200 bg-slate-50">
+            <tr>
+              {COLUMNS.map((column) => {
+                const active = column.sortField !== undefined && column.sortField === sortField;
+                const sortable = Boolean(column.sortField && onSort);
+                return (
                   <th
-                    key={header.id}
-                    className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider"
-                    style={{ width: header.getSize() }}
+                    key={column.label}
+                    scope="col"
+                    className={cn(thClass, column.className)}
+                    aria-sort={!sortable ? undefined : active ? (sortDirection === "asc" ? "ascending" : "descending") : "none"}
                   >
-                    {header.isPlaceholder ? null : (
-                      <div
-                        className={`flex items-center gap-2 ${
-                          header.column.getCanSort()
-                            ? "cursor-pointer select-none hover:text-slate-900"
-                            : ""
-                        }`}
-                        onClick={header.column.getToggleSortingHandler()}
+                    {sortable ? (
+                      <button
+                        type="button"
+                        onClick={() => onSort?.(column.sortField!)}
+                        className="inline-flex items-center gap-2 uppercase tracking-wider hover:text-ncos-green-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ncos-green-500"
                       >
-                        {flexRender(
-                          header.column.columnDef.header,
-                          header.getContext(),
-                        )}
-                        {header.column.getCanSort() && (
-                          <span className="text-slate-400">
-                            {header.column.getIsSorted() === "asc" ? (
-                              <ChevronUp className="w-4 h-4" />
-                            ) : header.column.getIsSorted() === "desc" ? (
-                              <ChevronDown className="w-4 h-4" />
-                            ) : (
-                              <ChevronsUpDown className="w-4 h-4" />
-                            )}
-                          </span>
-                        )}
-                      </div>
+                        {column.label}
+                        <span className="text-slate-400">
+                          {!active ? (
+                            <ChevronsUpDown className="h-4 w-4" />
+                          ) : sortDirection === "asc" ? (
+                            <ChevronUp className="h-4 w-4" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4" />
+                          )}
+                        </span>
+                      </button>
+                    ) : (
+                      column.label
                     )}
                   </th>
-                ))}
-              </tr>
-            ))}
+                );
+              })}
+            </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
-            {table.getRowModel().rows.map((row) => (
-              <tr
-                key={row.id}
-                className={`hover:bg-slate-50 transition-colors ${
-                  row.getIsSelected() ? "bg-ncos-green-50" : ""
-                }`}
-              >
-                {row.getVisibleCells().map((cell) => (
-                  <td key={cell.id} className="px-4 py-3">
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
+          {isLoading ? (
+            <SkeletonRows />
+          ) : (
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {data.map((user) => {
+                const isCurrentUser = currentUserId === user.id;
+                const roles = user.roles ?? [];
+                return (
+                  <tr key={user.id} className="transition-colors hover:bg-slate-50">
+                    <td className={tdClass}>
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-linear-to-br from-ncos-green-500 to-ncos-green-700 text-sm font-semibold text-white">
+                          {getUserInitials(user.name)}
+                        </div>
+                        <div>
+                          <p className="flex items-center gap-2 font-medium text-slate-900">
+                            {user.name}
+                            {isCurrentUser ? (
+                              <span className="rounded bg-ncos-green-100 px-1.5 py-0.5 text-xs font-medium text-ncos-green-700">You</span>
+                            ) : null}
+                          </p>
+                          <p className="text-slate-500">{user.email}</p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className={tdClass}>
+                      <div className="flex items-center gap-2">
+                        <span className={cn("inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium capitalize", getUserStatusColor(user.status))}>
+                          {user.status}
+                        </span>
+                        {user.has_pending_change ? (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700"
+                            title="A change to this account is waiting for approval"
+                          >
+                            <Clock className="h-3 w-3" />
+                            Pending
+                          </span>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td className={tdClass}>
+                      {roles.length === 0 ? (
+                        <span className="italic text-slate-400">No roles</span>
+                      ) : (
+                        <div className="flex gap-1" title={roles.map((role) => role.name).join(", ")}>
+                          {roles.slice(0, 2).map((role) => (
+                            <span key={role.id} className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-medium text-violet-800">
+                              <Shield className="h-3 w-3" />
+                              {role.name}
+                            </span>
+                          ))}
+                          {roles.length > 2 ? (
+                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">+{roles.length - 2} more</span>
+                          ) : null}
+                        </div>
+                      )}
+                    </td>
+                    <td className={cn(tdClass, "text-slate-600")}>{dateFormat.format(new Date(user.created_at))}</td>
+                    <td className={cn(tdClass, "text-right")}>
+                      <div className="inline-flex items-center gap-1">
+                        <button type="button" onClick={() => onView?.(user)} className={cn(iconButton, "text-slate-600 hover:bg-slate-100")} title="View details" aria-label={`View ${user.name}`}>
+                          <Eye className="h-4 w-4" />
+                        </button>
+                        {onEdit ? (
+                          <button type="button" onClick={() => onEdit(user)} className={cn(iconButton, "text-blue-600 hover:bg-blue-50")} title="Edit user" aria-label={`Edit ${user.name}`}>
+                            <Edit className="h-4 w-4" />
+                          </button>
+                        ) : null}
+                        {onManageRoles && !isCurrentUser ? (
+                          <button type="button" onClick={() => onManageRoles(user)} className={cn(iconButton, "text-violet-600 hover:bg-violet-50")} title="Manage roles" aria-label={`Manage roles for ${user.name}`}>
+                            <UserCog className="h-4 w-4" />
+                          </button>
+                        ) : null}
+                        {onDelete && !isCurrentUser ? (
+                          <button type="button" onClick={() => onDelete(user)} className={cn(iconButton, "text-red-600 hover:bg-red-50")} title="Delete user" aria-label={`Delete ${user.name}`}>
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          )}
         </table>
       </div>
     </div>

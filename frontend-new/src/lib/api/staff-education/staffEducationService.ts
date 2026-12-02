@@ -1,3 +1,4 @@
+import type { AxiosProgressEvent, AxiosRequestConfig } from "axios";
 import { apiClient } from "../apiClient";
 import type { ApiResponse, PaginatedResponse, QueryOptions } from "../types";
 import type {
@@ -6,7 +7,37 @@ import type {
   StaffEducationFilters,
   StaffEducationStats,
   UpdateStaffEducationDTO,
+  UploadProgressHandler,
 } from "./types";
+
+/** Uploads can take longer than the client's default 60s timeout on slow links. */
+const UPLOAD_TIMEOUT_MS = 5 * 60 * 1000;
+
+export interface StaffEducationUploadOptions {
+  onUploadProgress?: UploadProgressHandler;
+}
+
+/** Request config for a multipart write; adds progress and a longer timeout when a file is sent. */
+const multipartConfig = (
+  hasFile: boolean,
+  options?: StaffEducationUploadOptions,
+): AxiosRequestConfig => {
+  const config: AxiosRequestConfig = {
+    headers: { "Content-Type": "multipart/form-data" },
+  };
+  if (!hasFile) return config;
+
+  config.timeout = UPLOAD_TIMEOUT_MS;
+  const onProgress = options?.onUploadProgress;
+  if (onProgress) {
+    config.onUploadProgress = (event: AxiosProgressEvent) => {
+      if (event.total) {
+        onProgress(Math.round((event.loaded * 100) / event.total));
+      }
+    };
+  }
+  return config;
+};
 
 // Extended paginated response with stats
 export interface StaffEducationPaginatedResponse extends PaginatedResponse<StaffEducation> {
@@ -26,11 +57,12 @@ class StaffEducationService {
   async getAll(
     options?: QueryOptions,
     filters?: StaffEducationFilters,
+    signal?: AbortSignal,
   ): Promise<StaffEducationPaginatedResponse> {
     const params = { ...options, ...filters };
     const response = await apiClient.get<{
       data: StaffEducationPaginatedResponse;
-    }>(this.baseUrl, { params });
+    }>(this.baseUrl, { params, signal });
     return response.data.data;
   }
 
@@ -49,14 +81,13 @@ class StaffEducationService {
    */
   async create(
     data: CreateStaffEducationDTO,
+    options?: StaffEducationUploadOptions,
   ): Promise<ApiResponse<StaffEducation>> {
     const formData = this.toFormData(data);
     const response = await apiClient.post<ApiResponse<StaffEducation>>(
       this.baseUrl,
       formData,
-      {
-        headers: { "Content-Type": "multipart/form-data" },
-      },
+      multipartConfig(data.url instanceof File, options),
     );
     return response.data;
   }
@@ -67,6 +98,7 @@ class StaffEducationService {
   async update(
     id: number,
     data: UpdateStaffEducationDTO,
+    options?: StaffEducationUploadOptions,
   ): Promise<ApiResponse<StaffEducation>> {
     const formData = this.toFormData(data);
     // Laravel doesn't support PUT with multipart, so we use POST with _method
@@ -74,9 +106,7 @@ class StaffEducationService {
     const response = await apiClient.post<ApiResponse<StaffEducation>>(
       `${this.baseUrl}/${id}`,
       formData,
-      {
-        headers: { "Content-Type": "multipart/form-data" },
-      },
+      multipartConfig(data.url instanceof File, options),
     );
     return response.data;
   }
@@ -107,14 +137,6 @@ class StaffEducationService {
     });
 
     return formData;
-  }
-
-  /**
-   * Get certificate viewing URL (full API URL)
-   */
-  getCertificateUrl(id: number): string {
-    const baseUrl = import.meta.env.VITE_API_URL;
-    return `${baseUrl}${this.baseUrl}/${id}/certificate`;
   }
 }
 

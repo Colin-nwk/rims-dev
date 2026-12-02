@@ -149,7 +149,7 @@ class StaffAuthControllerTest extends TestCase
             'password_confirmation' => 'newpassword123',
         ]);
 
-        $response->assertStatus(400)
+        $response->assertStatus(409)
             ->assertJsonPath('status', 'Error');
     }
 
@@ -230,7 +230,7 @@ class StaffAuthControllerTest extends TestCase
         $staff = Staff::factory()->create([
             'password' => Hash::make('password'),
             'status' => 1,
-            'assigned_state' => $state->id,
+            'posting_state_id' => $state->id,
             'last_login' => null,
         ]);
 
@@ -355,12 +355,31 @@ class StaffAuthControllerTest extends TestCase
 
         $response = $this->postJson('/api/v1/staff/change-password', [
             'current_password' => 'oldpassword',
-            'password' => 'short',
-            'password_confirmation' => 'short',
+            'password' => 'abcd',
+            'password_confirmation' => 'abcd',
         ]);
 
         $response->assertStatus(422)
             ->assertJsonValidationErrors(['password']);
+    }
+
+    public function test_change_password_accepts_five_character_password_without_complexity_rules()
+    {
+        $staff = Staff::factory()->create([
+            'service_no' => 'CHGPWD005',
+            'password' => Hash::make('oldpassword'),
+            'status' => 1,
+        ]);
+
+        $this->actingAs($staff, 'sanctum');
+
+        $this->postJson('/api/v1/staff/change-password', [
+            'current_password' => 'oldpassword',
+            'password' => 'abcde',
+            'password_confirmation' => 'abcde',
+        ])->assertStatus(200);
+
+        $this->assertTrue(Hash::check('abcde', $staff->fresh()->password));
     }
 
     public function test_change_password_requires_authentication()

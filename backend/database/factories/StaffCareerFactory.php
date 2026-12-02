@@ -19,7 +19,7 @@ class StaffCareerFactory extends Factory
     {
         return [
             'service_no' => Staff::factory(),
-            'field_changed' => $this->faker->randomElement(['present_rank', 'present_command']),
+            'field_changed' => $this->faker->randomElement(['present_rank']),
             'old_value' => $this->faker->word,
             'new_value' => $this->faker->word,
             'effective_date' => $this->faker->dateTimeBetween('-1 year', 'now'),

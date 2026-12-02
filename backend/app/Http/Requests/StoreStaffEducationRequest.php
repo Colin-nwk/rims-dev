@@ -26,7 +26,7 @@ class StoreStaffEducationRequest extends FormRequest
             'institution' => ['required', 'string', 'max:255'],
             'course' => ['nullable', 'string', 'max:255'],
             'type' => ['required', 'string', 'max:255'],
-            'start_date' => ['required', 'date'],
+            'start_date' => ['required', 'date', 'before_or_equal:today'],
             'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
             'url' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:5120'], // 5MB max
         ];
@@ -45,6 +45,7 @@ class StoreStaffEducationRequest extends FormRequest
             'institution.required' => 'Institution name is required',
             'type.required' => 'Education type is required',
             'start_date.required' => 'Start date is required',
+            'start_date.before_or_equal' => 'Start date cannot be in the future',
             'end_date.after_or_equal' => 'End date must be on or after the start date',
             'url.mimes' => 'Certificate must be a PDF, JPG, JPEG, or PNG file',
             'url.max' => 'Certificate file size must not exceed 5MB',

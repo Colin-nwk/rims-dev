@@ -84,7 +84,6 @@ class ChangeRequestServiceTest extends TestCase
             'surname' => 'Approved',
             'first_name' => 'Staff',
             'password' => 'password',
-            'assigned_state' => 1,
             'prison' => 1,
             'status' => 1,
         ];
