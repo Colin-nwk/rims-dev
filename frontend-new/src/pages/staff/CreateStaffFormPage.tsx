@@ -1,8 +1,17 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Formik, Form, FormikProps } from "formik";
+import {
+  Formik,
+  Form,
+  type FormikProps,
+  type FormikHelpers,
+  type FormikErrors,
+} from "formik";
 import { toast } from "react-toastify";
 import { z } from "zod";
+import { applyServerFieldErrors, getErrorMessage } from "@/lib/api/errors";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
+import { DirtyReporter } from "@/components/ui/DirtyReporter";
 import {
   ChevronLeft,
   ChevronRight,
@@ -27,6 +36,7 @@ import {
 import {
   describePostingLocation,
   validatePostingLocation,
+  POSTING_LOCATION_FIELDS,
   type PostingCategory,
 } from "@/lib/helpers/postingLocation";
 import {
@@ -157,6 +167,14 @@ const step4Schema = z.object({
 });
 
 const stepSchemas = [step1Schema, step2Schema, step3Schema, step4Schema];
+
+/** Index of the step that holds a field, to jump to it when the server rejects it. */
+const stepForField = (field: string): number => {
+  const top = field.split(".")[0];
+  if ((POSTING_LOCATION_FIELDS as readonly string[]).includes(top)) return 2;
+  const index = stepSchemas.findIndex((schema) => top in schema.shape);
+  return index === -1 ? 0 : index;
+};
 
 // Select component
 const Select: React.FC<
@@ -977,6 +995,7 @@ const CreateStaffFormPage: React.FC = () => {
 
   const { data: genericData, isLoading: isLoadingGeneric } = useGenericData();
   const createStaff = useCreateStaff();
+  const { setIsDirty, confirmLeave } = useUnsavedChangesGuard();
 
   const initialValues: CreateStaffFormValues = {
     surname: "",
@@ -1014,41 +1033,73 @@ const CreateStaffFormPage: React.FC = () => {
     description: "",
   };
 
-  // Validate current step
-  const validateStep = (values: CreateStaffFormValues): string[] => {
-    const schema = stepSchemas[currentStep];
-    try {
-      schema.parse(values);
-      if (currentStep === 2) {
-        return Object.values(
-          validatePostingLocation(
-            values as unknown as Record<string, unknown>,
-            "command_post_date",
-          ),
-        );
+  // Validate current step: every problem field -> its message
+  const validateStep = (
+    values: CreateStaffFormValues,
+  ): Record<string, string> => {
+    const errors: Record<string, string> = {};
+    const result = stepSchemas[currentStep].safeParse(values);
+
+    if (!result.success) {
+      result.error.issues.forEach((issue) => {
+        const field = String(issue.path[0] ?? "");
+        if (field && !errors[field]) errors[field] = issue.message;
+      });
+      if (Object.keys(errors).length === 0) {
+        errors.form = "Validation failed";
       }
-      return [];
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        return error.issues.map((e) => e.message);
-      }
-      return ["Validation failed"];
     }
+
+    if (currentStep === 2) {
+      Object.assign(
+        errors,
+        validatePostingLocation(
+          values as unknown as Record<string, unknown>,
+          "command_post_date",
+        ),
+      );
+    }
+
+    return errors;
+  };
+
+  const focusField = (field: string) => {
+    // Wait for the inline errors to render, then bring the first problem into view
+    setTimeout(() => {
+      const element = document.querySelector<HTMLElement>(
+        `[name="${field}"]`,
+      );
+      element?.scrollIntoView({ behavior: "smooth", block: "center" });
+      element?.focus({ preventScroll: true });
+    }, 50);
   };
 
   // Handle next step - explicitly prevent any form submission
   const handleNext = (
     e: React.MouseEvent<HTMLButtonElement>,
-    values: CreateStaffFormValues,
+    formik: FormikProps<CreateStaffFormValues>,
   ) => {
     e.preventDefault();
     e.stopPropagation();
 
-    const errors = validateStep(values);
-    if (errors.length > 0) {
-      toast.error(errors[0]);
+    const errors = validateStep(formik.values);
+    const fields = Object.keys(errors);
+    if (fields.length > 0) {
+      // Show every problem inline instead of one at a time
+      formik.setErrors(errors as FormikErrors<CreateStaffFormValues>);
+      formik.setTouched(
+        Object.fromEntries(fields.map((field) => [field, true])),
+        false,
+      );
+      toast.error(
+        fields.length === 1
+          ? errors[fields[0]]
+          : `Please fix the ${fields.length} highlighted fields to continue.`,
+      );
+      focusField(fields[0]);
       return;
     }
+    formik.setErrors({});
     setCompletedSteps((prev) => new Set([...prev, currentStep]));
     setCurrentStep((prev) => Math.min(prev + 1, steps.length - 1));
   };
@@ -1061,7 +1112,10 @@ const CreateStaffFormPage: React.FC = () => {
   };
 
   // Handle form submission
-  const handleSubmit = async (values: CreateStaffFormValues) => {
+  const handleSubmit = async (
+    values: CreateStaffFormValues,
+    helpers: FormikHelpers<CreateStaffFormValues>,
+  ) => {
     try {
       const submitData: CreateStaffDTO = {
         ...values,
@@ -1074,11 +1128,25 @@ const CreateStaffFormPage: React.FC = () => {
       };
       await createStaff.mutateAsync(submitData);
       toast.success("Staff creation request submitted successfully!");
+      // Submitted: nothing left unsaved, so leaving must not prompt
+      setIsDirty(false);
       navigate(ROUTES.STAFF_DIRECTORY);
     } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : "An error occurred";
-      toast.error(message);
+      // Put the server's field errors on the fields and jump to the step that has them
+      const failedFields = applyServerFieldErrors(error, helpers);
+      if (failedFields.length > 0) {
+        setCurrentStep(stepForField(failedFields[0]));
+        focusField(failedFields[0]);
+        toast.error(
+          failedFields.length > 1
+            ? `${getErrorMessage(error)} (${failedFields.length} fields need attention)`
+            : getErrorMessage(error),
+        );
+      } else {
+        toast.error(
+          getErrorMessage(error, "We could not submit this staff record."),
+        );
+      }
     }
   };
 
@@ -1088,7 +1156,9 @@ const CreateStaffFormPage: React.FC = () => {
         {/* Header */}
         <div className="mb-8">
           <button
-            onClick={() => navigate(ROUTES.STAFF_DIRECTORY)}
+            onClick={() => {
+              if (confirmLeave()) navigate(ROUTES.STAFF_DIRECTORY);
+            }}
             className="flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-emerald-600 transition-colors mb-4"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -1124,6 +1194,7 @@ const CreateStaffFormPage: React.FC = () => {
             >
               {(formik) => (
                 <Form>
+                  <DirtyReporter dirty={formik.dirty} onChange={setIsDirty} />
                   <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
                     {/* Step Header */}
                     <div className="px-6 py-4 bg-linear-to-r from-emerald-600 to-teal-600">
@@ -1182,7 +1253,7 @@ const CreateStaffFormPage: React.FC = () => {
                       {currentStep < steps.length - 1 ? (
                         <Button
                           type="button"
-                          onClick={(e) => handleNext(e, formik.values)}
+                          onClick={(e) => handleNext(e, formik)}
                           className="gap-2 bg-emerald-600 hover:bg-emerald-700"
                         >
                           Next Step

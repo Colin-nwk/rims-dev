@@ -134,6 +134,7 @@ class ChangeRequestWorkflowTest extends TestCase
         $this->actingAs($admin);
 
         \Illuminate\Support\Facades\Gate::define('change_request.approve', fn () => true);
+        \Illuminate\Support\Facades\Gate::define('user.create', fn () => true);
 
         $userData = [
             'name' => 'New User',

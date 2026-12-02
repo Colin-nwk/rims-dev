@@ -133,9 +133,7 @@ export const PostingLocationFields: React.FC<PostingLocationFieldsProps> = ({
     return prisons.filter((prison) => prison.state_id === stateId);
   }, [genericData?.prisons, values.posting_state_id]);
 
-  const states = (genericData?.states ?? []).filter(
-    (state) => !/headquarters/i.test(state.state),
-  );
+  const states = genericData?.states ?? [];
 
   return (
     <div className="space-y-4">

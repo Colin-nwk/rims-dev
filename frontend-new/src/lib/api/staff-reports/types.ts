@@ -15,6 +15,7 @@ export type StaffReportCriteria = {
   training_institute_ids?: number[];
   rank_ids?: number[];
   levels?: number[];
+  posting_categories?: string[];
   zone_ids?: number[];
   state_ids?: number[];
   prison_ids?: number[];
@@ -38,8 +39,8 @@ export type StaffReportCriteria = {
 export type StaffReportRequest = {
   criteria: StaffReportCriteria;
   include: ("summary" | "details")[];
-  page: { number: number; size: number };
-  sort: { field: string; direction: "asc" | "desc" }[];
+  page?: { number: number; size: number };
+  sort?: { field: string; direction: "asc" | "desc" }[];
 };
 
 export type Breakdown = { label: string; count: number }[];
@@ -58,7 +59,7 @@ export type StaffReportSummary = {
   by_staff_status: Breakdown;
   by_rank: Breakdown;
   by_directorate: Breakdown;
-  by_state: Breakdown;
+  by_posting_category: Breakdown;
   data_completeness: Record<string, number>;
 };
 
@@ -162,4 +163,6 @@ export type StaffReportOptions = {
   missing_fields: ReportOption[];
   columns: StaffReportColumn[];
   formats: ReportOption[];
+  /** Largest population the PDF export accepts (larger ones use Word/Document). */
+  pdf_row_limit?: number;
 };

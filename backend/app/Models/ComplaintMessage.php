@@ -17,10 +17,12 @@ class ComplaintMessage extends Model
         'sender_type',
         'content',
         'is_internal',
+        'is_system',
     ];
 
     protected $casts = [
         'is_internal' => 'boolean',
+        'is_system' => 'boolean',
         'created_at' => 'datetime',
     ];
 
@@ -28,6 +30,13 @@ class ComplaintMessage extends Model
         'sender_name',
         'sender_role',
         'timestamp',
+    ];
+
+    /**
+     * The name is sent with every message, so the sender record itself is not.
+     */
+    protected $hidden = [
+        'sender',
     ];
 
     public function complaint(): BelongsTo
@@ -38,6 +47,15 @@ class ComplaintMessage extends Model
     public function sender(): MorphTo
     {
         return $this->morphTo();
+    }
+
+    /**
+     * Compares the type as well as the id, because staff and admin users can share an id.
+     */
+    public function isSentBy(Model $user): bool
+    {
+        return $this->sender_type === get_class($user)
+            && (int) $this->sender_id === (int) $user->getKey();
     }
 
     public function getSenderNameAttribute(): ?string

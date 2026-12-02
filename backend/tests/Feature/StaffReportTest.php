@@ -192,14 +192,13 @@ class StaffReportTest extends TestCase
             ->assertJsonPath('data.details.rows.0.id', $missing->service_no);
     }
 
-    public function test_zone_filter_resolves_zone_through_posting_state_when_staff_zone_is_missing(): void
+    public function test_zone_filter_matches_the_derived_posting_zone(): void
     {
         $matchingZone = Zone::factory()->create();
         $otherZone = Zone::factory()->create();
-        $matchingState = State::factory()->create(['zone_id' => $matchingZone->id]);
-        $otherState = State::factory()->create(['zone_id' => $otherZone->id]);
-        $matching = Staff::factory()->create(['zone_id' => null, 'posting_state_id' => $matchingState->id]);
-        Staff::factory()->create(['zone_id' => null, 'posting_state_id' => $otherState->id]);
+        $matching = Staff::factory()->create(['posting_category' => 'state', 'zone_id' => $matchingZone->id]);
+        Staff::factory()->create(['posting_category' => 'state', 'zone_id' => $otherZone->id]);
+        Staff::factory()->create(['posting_category' => 'headquarters', 'zone_id' => null]);
 
         $response = $this->actingAs($this->actor)->postJson('/api/v1/staff-reports/query', [
             'criteria' => ['zone_ids' => [$matchingZone->id]],
@@ -209,6 +208,33 @@ class StaffReportTest extends TestCase
         $response->assertOk()
             ->assertJsonPath('data.details.pagination.total', 1)
             ->assertJsonPath('data.details.rows.0.id', $matching->service_no);
+    }
+
+    public function test_posting_category_filter_and_summary(): void
+    {
+        $hq = Staff::factory()->create(['posting_category' => 'headquarters']);
+        $unposted = Staff::factory()->create(['posting_category' => null]);
+        Staff::factory()->create(['posting_category' => 'special_institute']);
+
+        $response = $this->actingAs($this->actor)->postJson('/api/v1/staff-reports/query', [
+            'criteria' => ['posting_categories' => ['headquarters', 'none']],
+            'include' => ['summary', 'details'],
+        ]);
+
+        $response->assertOk()->assertJsonPath('data.details.pagination.total', 2);
+        $ids = collect($response->json('data.details.rows'))->pluck('id')->all();
+        $this->assertEqualsCanonicalizing([$hq->service_no, $unposted->service_no], $ids);
+
+        $byPosting = collect($response->json('data.summary.by_posting_category'));
+        $this->assertSame(1, $byPosting->firstWhere('label', 'National Headquarters')['count']);
+        $this->assertSame(1, $byPosting->firstWhere('label', 'Not Posted')['count']);
+    }
+
+    public function test_unknown_posting_category_is_rejected(): void
+    {
+        $this->actingAs($this->actor)->postJson('/api/v1/staff-reports/query', [
+            'criteria' => ['posting_categories' => ['moon_base']],
+        ])->assertStatus(422);
     }
 
     public function test_scoped_role_only_reports_staff_in_its_prison(): void

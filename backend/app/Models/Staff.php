@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\StatisticsService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -94,6 +95,9 @@ class Staff extends Authenticatable
                 StaffCareer::insert($careerRecords);
             }
         });
+
+        static::saved(fn () => StatisticsService::flushCache());
+        static::deleted(fn () => StatisticsService::flushCache());
     }
 
     /**
@@ -228,6 +232,22 @@ class Staff extends Authenticatable
         } else {
             $query->whereRaw('1 = 0');
         }
+    }
+
+    /**
+     * Filter by posting category; "none" matches staff who are not posted.
+     */
+    public function filterPostingCategory($query, $value): void
+    {
+        if ($value === '' || $value === null) {
+            return;
+        }
+        if ($value === 'none') {
+            $query->whereNull('posting_category');
+
+            return;
+        }
+        $query->where('posting_category', $value);
     }
 
     /**
@@ -367,5 +387,40 @@ class Staff extends Authenticatable
     public function getInitialRankNameAttribute(): ?string
     {
         return $this->initialRank?->title;
+    }
+
+    /**
+     * Staff columns that posting, document and qualification list rows show.
+     *
+     * @var list<string>
+     */
+    public const LIST_ROW_COLUMNS = ['id', 'service_no', 'surname', 'first_name', 'other_names', 'photo', 'present_rank', 'updated_at'];
+
+    /**
+     * Eager load for a related list: only the row columns and the present rank, in two queries.
+     *
+     * @return array<string, \Closure>
+     */
+    public static function listRowRelation(string $relation = 'staff'): array
+    {
+        return [
+            $relation => fn ($query) => $query->select(self::LIST_ROW_COLUMNS)->with('presentRank:id,title'),
+        ];
+    }
+
+    /**
+     * Serialize list-row staff with just the rank name, not the retirement and initial rank
+     * fields (those need columns and relations the list does not load).
+     *
+     * @param  iterable<\Illuminate\Database\Eloquent\Model>  $rows
+     */
+    public static function trimListRowAppends(iterable $rows, string $relation = 'staff'): void
+    {
+        foreach ($rows as $row) {
+            $staff = $row->getRelation($relation);
+            if ($staff instanceof self) {
+                $staff->setAppends(['present_rank_name'])->makeHidden('presentRank');
+            }
+        }
     }
 }

@@ -1,7 +1,20 @@
-import { useCallback, useMemo, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { authService } from "@/lib/api/auth/authService";
-import { useAuthUser } from "@/hooks/useAuth";
+import { useAuthSession } from "@/hooks/useAuth";
+import {
+  PERMISSIONS_STALE_EVENT,
+  SESSION_EXPIRED_EVENT,
+} from "@/lib/api/apiClient";
+import { Modal, ModalFooter } from "@/components/ui/Modal";
+import { Button } from "@/components/ui/button";
+import { ROUTES } from "@/routes/constants";
 import { AuthContext } from "./context";
 import type { AuthContextType } from "./types";
 
@@ -11,19 +24,30 @@ interface AuthProviderProps {
 
 export function AuthProvider({ children }: AuthProviderProps) {
   const queryClient = useQueryClient();
-  const { data: user, isLoading } = useAuthUser();
+  const { data: session, isLoading } = useAuthSession();
+  const user = session?.user;
 
-  // Re-fetch permissions and roles when user changes (login/logout)
-  const permissions = useMemo(
-    () => authService.getPermissions(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [user],
-  );
-  const roles = useMemo(
-    () => authService.getRoles(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [user],
-  );
+  // Derived from the session data itself: React Query keeps the same `user`
+  // object when only permissions change, so memoising on `user` would go stale.
+  const permissions = useMemo(() => session?.permissions ?? [], [session]);
+  const roles = useMemo(() => session?.roles ?? [], [session]);
+
+  // A 403 usually means our permissions changed: reload them from the server
+  useEffect(() => {
+    const refresh = () =>
+      queryClient.invalidateQueries({ queryKey: ["auth"] });
+    window.addEventListener(PERMISSIONS_STALE_EVENT, refresh);
+    return () => window.removeEventListener(PERMISSIONS_STALE_EVENT, refresh);
+  }, [queryClient]);
+
+  // A 401 on a signed-in request means the session expired: ask the user to sign
+  // in again instead of redirecting straight away, so unsaved work isn't lost.
+  const [isSessionExpired, setIsSessionExpired] = useState(false);
+  useEffect(() => {
+    const onExpired = () => setIsSessionExpired(true);
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, []);
 
   const hasPermission = useCallback(
     (permission: string) => permissions.includes(permission),
@@ -89,5 +113,34 @@ export function AuthProvider({ children }: AuthProviderProps) {
     ],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  const signInAgain = () => {
+    const loginRoute = isStaff ? ROUTES.STAFF_LOGIN : ROUTES.ADMIN_LOGIN;
+    authService.clearExpiredSession();
+    queryClient.clear();
+    window.location.href = loginRoute;
+  };
+
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+      <Modal
+        isOpen={isSessionExpired}
+        onClose={() => setIsSessionExpired(false)}
+        title="Your session has expired"
+        size="sm"
+      >
+        <p className="text-sm text-slate-600">
+          For your security you have been signed out. Sign in again to continue;
+          you will be brought back to this page. Anything you have not saved on
+          this page will not be kept, so copy it first if you need it.
+        </p>
+        <ModalFooter>
+          <Button variant="outline" onClick={() => setIsSessionExpired(false)}>
+            Stay on this page
+          </Button>
+          <Button onClick={signInAgain}>Sign in again</Button>
+        </ModalFooter>
+      </Modal>
+    </AuthContext.Provider>
+  );
 }

@@ -48,8 +48,8 @@ class StaffPosting extends Model
         'service_no',
         'station_name',
         'station_location',
-        'type',
-        'status',
+        'staff.surname',
+        'staff.first_name',
     ];
 
     public $filterable = [
@@ -58,9 +58,30 @@ class StaffPosting extends Model
         'posting_category',
         'state_id',
         'zone_id',
+        'training_institute_id',
         'status',
         'station_name',
     ];
+
+    /**
+     * Filter by state, using the same key as the staff directory filters.
+     */
+    public function filterPostingStateId($query, mixed $value): void
+    {
+        if ($value !== null && $value !== '') {
+            $query->where('state_id', (int) $value);
+        }
+    }
+
+    /**
+     * Filter by custodial center (prison id), using the same key as the staff directory filters.
+     */
+    public function filterPrison($query, mixed $value): void
+    {
+        if ($value !== null && $value !== '') {
+            $query->where('prison_id', (int) $value);
+        }
+    }
 
     /**
      * Get the staff record associated with the posting.

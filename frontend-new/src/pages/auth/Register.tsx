@@ -1,6 +1,9 @@
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { Input } from "@/components/ui/input";
+import type { ApiError } from "@/lib/api/types";
+import { applyServerErrors } from "@/lib/forms/applyServerErrors";
 import { useConfirmServiceNumber, useSetPassword } from "@/hooks/useAuth";
 import AuthLayout from "@/layouts/AuthLayout";
 import {
@@ -10,13 +13,68 @@ import {
   type SetPasswordFormData,
 } from "@/lib/api/auth/schemas";
 import { Form, Formik, type FormikHelpers } from "formik";
-import { AlertCircle, ArrowLeft, CheckCircle, User } from "lucide-react";
+import { ArrowLeft, CheckCircle, User } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { toFormikValidationSchema } from "zod-formik-adapter";
 
 type Step = "confirm" | "password";
+
+/** Why a registration step failed, so the right help can be shown. */
+type RegisterError =
+  | { kind: "mismatch" }
+  | { kind: "registered" }
+  | { kind: "other"; message: string };
+
+const toRegisterError = (error: ApiError): RegisterError => {
+  if (error.status === 404) return { kind: "mismatch" };
+  if (error.status === 409) return { kind: "registered" };
+  return {
+    kind: "other",
+    message: error.message || "Something went wrong. Please try again.",
+  };
+};
+
+function RegisterErrorAlert({ error }: { error: RegisterError }) {
+  if (error.kind === "registered") {
+    return (
+      <FormAlert title="This account is already set up">
+        <p>
+          <Link to="/staff-login" className="font-semibold underline">
+            Sign in
+          </Link>{" "}
+          with your service number and password, or{" "}
+          <Link to="/forgot-password?type=staff" className="font-semibold underline">
+            reset your password
+          </Link>{" "}
+          if you no longer have it.
+        </p>
+      </FormAlert>
+    );
+  }
+
+  if (error.kind === "mismatch") {
+    return (
+      <FormAlert>
+        <p>
+          Service number, file number and IPPIS do not match our records. Check
+          them and try again, or{" "}
+          <Link to="/complaint" className="font-semibold underline">
+            make a request
+          </Link>{" "}
+          to an administrator for help.
+        </p>
+      </FormAlert>
+    );
+  }
+
+  return (
+    <FormAlert>
+      <p>{error.message}</p>
+    </FormAlert>
+  );
+}
 
 interface ConfirmedStaff {
   service_no: string;
@@ -32,7 +90,8 @@ export default function Register() {
   const [confirmedStaff, setConfirmedStaff] = useState<ConfirmedStaff | null>(
     null,
   );
-  const [showConfirmError, setShowConfirmError] = useState(false);
+  const [confirmError, setConfirmError] = useState<RegisterError | null>(null);
+  const [passwordError, setPasswordError] = useState<RegisterError | null>(null);
 
   const { mutate: confirmServiceNumber, isPending: isConfirming } =
     useConfirmServiceNumber();
@@ -55,9 +114,9 @@ export default function Register() {
 
   const handleConfirm = (
     values: ConfirmServiceNumberFormData,
-    { setSubmitting }: FormikHelpers<ConfirmServiceNumberFormData>,
+    helpers: FormikHelpers<ConfirmServiceNumberFormData>,
   ) => {
-    setShowConfirmError(false); // Clear previous error
+    setConfirmError(null);
     confirmServiceNumber(values, {
       onSuccess: (response) => {
         toast.success("Service number confirmed! Please set your password.");
@@ -68,24 +127,24 @@ export default function Register() {
           first_name: response.data?.first_name || "",
           surname: response.data?.surname || "",
         });
-        setShowConfirmError(false);
+        setPasswordError(null);
         setStep("password");
       },
-      onError: () => {
-        setShowConfirmError(true);
-        setSubmitting(false);
+      onError: (error) => {
+        if (!applyServerErrors(error, helpers, ["service_no", "file_no", "ippis"])) {
+          setConfirmError(toRegisterError(error));
+        }
       },
-      onSettled: () => {
-        setSubmitting(false);
-      },
+      onSettled: () => helpers.setSubmitting(false),
     });
   };
 
   const handleSetPassword = (
     values: SetPasswordFormData,
-    { setSubmitting }: FormikHelpers<SetPasswordFormData>,
+    helpers: FormikHelpers<SetPasswordFormData>,
   ) => {
     if (!confirmedStaff) return;
+    setPasswordError(null);
 
     setPassword(
       {
@@ -102,14 +161,11 @@ export default function Register() {
           navigate("/staff-login");
         },
         onError: (error) => {
-          toast.error(
-            error.message || "Failed to set password. Please try again.",
-          );
-          setSubmitting(false);
+          if (!applyServerErrors(error, helpers, ["password", "password_confirmation"])) {
+            setPasswordError(toRegisterError(error));
+          }
         },
-        onSettled: () => {
-          setSubmitting(false);
-        },
+        onSettled: () => helpers.setSubmitting(false),
       },
     );
   };
@@ -177,26 +233,8 @@ export default function Register() {
             validateOnChange={false}
           >
             {({ errors, touched, isSubmitting, getFieldProps }) => (
-              <Form className="space-y-4 sm:space-y-5">
-                {/* Error Alert */}
-                {showConfirmError && (
-                  <div className="p-3 sm:p-4 rounded-lg bg-red-50 border border-red-200">
-                    <div className="flex items-start gap-3">
-                      <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
-                      <p className="text-xs sm:text-sm text-red-700 leading-relaxed">
-                        Service number, IPPIS and file number do not match. You
-                        can use the{" "}
-                        <Link
-                          to="/complaint"
-                          className="font-bold underline transition-colors text-red-600 hover:text-red-800"
-                        >
-                          Make a Request
-                        </Link>{" "}
-                        link to talk to an admin for help.
-                      </p>
-                    </div>
-                  </div>
-                )}
+              <Form className="space-y-4 sm:space-y-5" noValidate>
+                {confirmError && <RegisterErrorAlert error={confirmError} />}
 
                 <Input
                   label="Service Number"
@@ -204,6 +242,7 @@ export default function Register() {
                   placeholder="Enter your service number"
                   error={touched.service_no ? errors.service_no : undefined}
                   disabled={isConfirming || isSubmitting}
+                  autoComplete="username"
                   autoFocus
                   {...getFieldProps("service_no")}
                 />
@@ -214,6 +253,7 @@ export default function Register() {
                   placeholder="Enter your file number"
                   error={touched.file_no ? errors.file_no : undefined}
                   disabled={isConfirming || isSubmitting}
+                  autoComplete="off"
                   {...getFieldProps("file_no")}
                 />
 
@@ -223,6 +263,7 @@ export default function Register() {
                   placeholder="Enter your IPPIS number"
                   error={touched.ippis ? errors.ippis : undefined}
                   disabled={isConfirming || isSubmitting}
+                  autoComplete="off"
                   {...getFieldProps("ippis")}
                 />
 
@@ -252,7 +293,9 @@ export default function Register() {
             enableReinitialize
           >
             {({ errors, touched, isSubmitting, getFieldProps }) => (
-              <Form className="space-y-4 sm:space-y-5">
+              <Form className="space-y-4 sm:space-y-5" noValidate>
+                {passwordError && <RegisterErrorAlert error={passwordError} />}
+
                 {/* Confirmed Staff Display */}
                 <div className="p-4 rounded-lg bg-ncos-green-50 border border-ncos-green-200">
                   <div className="flex items-center gap-3">
@@ -277,9 +320,10 @@ export default function Register() {
                 <Input
                   label="Password"
                   type="password"
-                  placeholder="Create a strong password"
+                  placeholder="Create a password"
                   error={touched.password ? errors.password : undefined}
                   disabled={isSettingPassword || isSubmitting}
+                  autoComplete="new-password"
                   autoFocus
                   {...getFieldProps("password")}
                 />
@@ -294,18 +338,13 @@ export default function Register() {
                       : undefined
                   }
                   disabled={isSettingPassword || isSubmitting}
+                  autoComplete="new-password"
                   {...getFieldProps("password_confirmation")}
                 />
 
-                <div className="text-xs text-slate-500 space-y-1">
-                  <p>Password requirements:</p>
-                  <ul className="list-disc list-inside pl-2 space-y-0.5">
-                    <li>At least 8 characters long</li>
-                    <li>At least one uppercase letter</li>
-                    <li>At least one lowercase letter</li>
-                    <li>At least one number</li>
-                  </ul>
-                </div>
+                <p className="text-xs text-slate-500">
+                  Password must be at least 5 characters long.
+                </p>
 
                 <Button
                   type="submit"
@@ -322,7 +361,8 @@ export default function Register() {
                   type="button"
                   onClick={() => {
                     setStep("confirm");
-                    setShowConfirmError(false);
+                    setConfirmError(null);
+                    setPasswordError(null);
                   }}
                   className="flex items-center justify-center w-full gap-2 text-sm text-slate-600 hover:text-slate-900 transition-colors"
                   disabled={isSettingPassword || isSubmitting}

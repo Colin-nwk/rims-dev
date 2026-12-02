@@ -4,6 +4,7 @@
  */
 
 import type { Role } from "../roles/types";
+import type { PaginatedResponse } from "../types";
 
 // Admin User model
 export interface AdminUser {
@@ -15,6 +16,15 @@ export interface AdminUser {
   created_at: string;
   updated_at: string;
   roles?: Role[];
+  /** A create/update/delete request for this account is waiting for approval. */
+  has_pending_change?: boolean;
+}
+
+export type UserStatus = AdminUser["status"];
+
+/** One page of users plus per-status totals across every page. */
+export interface UsersPage extends PaginatedResponse<AdminUser> {
+  status_counts?: Record<UserStatus, number>;
 }
 
 // DTO for creating a new user
@@ -45,13 +55,15 @@ export interface UserFilters {
   status?: "active" | "inactive" | "suspended";
   page?: number;
   per_page?: number;
+  sort?: "name" | "email" | "status" | "created_at";
+  sort_dir?: "asc" | "desc";
 }
 
 // User status options
 export const USER_STATUS_OPTIONS = [
-  { value: "active", label: "Active", color: "bg-emerald-100 text-emerald-800" },
+  { value: "active", label: "Active", color: "bg-green-100 text-green-800" },
   { value: "inactive", label: "Inactive", color: "bg-slate-100 text-slate-800" },
-  { value: "suspended", label: "Suspended", color: "bg-red-100 text-red-800" },
+  { value: "suspended", label: "Suspended", color: "bg-amber-100 text-amber-800" },
 ] as const;
 
 // Helper to get status color

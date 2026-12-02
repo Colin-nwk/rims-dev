@@ -52,7 +52,7 @@ class FilterHelper
         }
 
         // Format: "less 18", "under 18", "< 18"
-        if (preg_match('/^(less|under|<)\s*(\d+)$/', $param, $matches)) {
+        if (preg_match('/^(less|under|<)[\s-]*(\d+)$/', $param, $matches)) {
             $maxAge = (int) $matches[2];
 
             // Logic: Age < MaxAge

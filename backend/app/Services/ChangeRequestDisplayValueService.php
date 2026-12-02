@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ChangeRequest;
 use App\Models\Directorate;
+use App\Models\Level;
 use App\Models\Prison;
 use App\Models\Ranking;
 use App\Models\Staff;
@@ -55,6 +56,23 @@ class ChangeRequestDisplayValueService
     ];
 
     /**
+     * Human labels for staff document type codes.
+     *
+     * @var array<string, string>
+     */
+    protected const DOCUMENT_TYPE_LABELS = [
+        'birth_certificate' => 'Birth Certificate',
+        'confirmation_certificate' => 'Confirmation Certificate',
+        'national_id' => 'National ID',
+        'passport' => 'Passport',
+        'appointment_letter' => 'Appointment Letter',
+        'promotion_letter' => 'Promotion Letter',
+        'transfer_letter' => 'Transfer Letter',
+        'service_file' => 'Service File',
+        'other' => 'Other',
+    ];
+
+    /**
      * Resolved labels from simple FK lookups keyed "ModelClass\@column:id".
      *
      * @var array<string, string|null>
@@ -62,13 +80,16 @@ class ChangeRequestDisplayValueService
     protected array $labelCache = [];
 
     /**
+     * Pass $modelPayload when the caller already has presentModel()'s result, to avoid serialising the model twice.
+     *
+     * @param  array<string, mixed>|null  $modelPayload
      * @return array{data_ui: array<string, string|null>, model_ui: array<string, string|null>}
      */
-    public function mapsFor(ChangeRequest $changeRequest): array
+    public function mapsFor(ChangeRequest $changeRequest, ?array $modelPayload = null): array
     {
         $modelType = (string) $changeRequest->model_type;
         $data = is_array($changeRequest->data) ? $changeRequest->data : [];
-        $modelPayload = $this->modelPayload($changeRequest);
+        $modelPayload ??= $this->modelPayload($changeRequest);
 
         return [
             'data_ui' => $this->buildResolvedFlat($modelType, $data),
@@ -97,19 +118,41 @@ class ChangeRequestDisplayValueService
         return $resolved;
     }
 
+    /**
+     * Load every label a page of change requests needs in one query per lookup table,
+     * so mapsFor() only reads from the cache afterwards.
+     *
+     * @param  iterable<ChangeRequest>  $changeRequests
+     * @param  array<int, array<string, mixed>|null>  $modelPayloads  presentModel() results keyed by change request id
+     */
+    public function warmForRequests(iterable $changeRequests, array $modelPayloads = []): void
+    {
+        $flatsByModelType = [];
+
+        foreach ($changeRequests as $changeRequest) {
+            $modelType = (string) $changeRequest->model_type;
+            $data = is_array($changeRequest->data) ? $changeRequest->data : [];
+            $payload = array_key_exists($changeRequest->id, $modelPayloads)
+                ? ($modelPayloads[$changeRequest->id] ?? [])
+                : $this->modelPayload($changeRequest);
+
+            $flatsByModelType[$modelType][] = $this->flattenData($data);
+            $flatsByModelType[$modelType][] = $this->flattenData($payload);
+        }
+
+        if ($flatsByModelType === []) {
+            return;
+        }
+
+        $this->warmCachesForFlats(array_merge(...array_values($flatsByModelType)));
+        $this->warmLevelLabels($flatsByModelType[Staff::class] ?? []);
+        $this->warmMorphPairLabels($flatsByModelType[StaffDocument::class] ?? [], 'verifier_id', 'verifier_type');
+        $this->warmMorphPairLabels($flatsByModelType[StaffPosting::class] ?? [], 'created_by_id', 'created_by_type');
+    }
+
     protected function modelPayload(ChangeRequest $changeRequest): array
     {
-        $model = $changeRequest->model;
-
-        if ($model instanceof \Illuminate\Database\Eloquent\Model) {
-            return $model->toArray();
-        }
-
-        if (is_array($model)) {
-            return $model;
-        }
-
-        return [];
+        return $this->presentModel($changeRequest) ?? [];
     }
 
     /**
@@ -148,22 +191,32 @@ class ChangeRequestDisplayValueService
      */
     protected function warmCachesForFlat(array $flat): void
     {
+        $this->warmCachesForFlats([$flat]);
+    }
+
+    /**
+     * Bulk-load FK labels referenced across several flattened payloads.
+     *
+     * @param  array<int, array<string, mixed>>  $flats
+     */
+    protected function warmCachesForFlats(array $flats): void
+    {
         /** @var array<string, array<int, true>> $idsGrouped */
         $idsGrouped = [];
 
-        foreach ($flat as $dotKey => $value) {
-            $suffix = $this->lastSegment($dotKey);
-            if (! isset(self::SIMPLE_FK_MAP[$suffix])) {
-                continue;
+        foreach ($flats as $flat) {
+            foreach ($flat as $dotKey => $value) {
+                $suffix = $this->lastSegment($dotKey);
+                if (! isset(self::SIMPLE_FK_MAP[$suffix])) {
+                    continue;
+                }
+                $id = $this->normalizeId($value);
+                if ($id === null) {
+                    continue;
+                }
+                [$fqcn, $column] = self::SIMPLE_FK_MAP[$suffix];
+                $idsGrouped[$fqcn.'@'.$column][$id] = true;
             }
-            $id = $this->normalizeId($value);
-            if ($id === null) {
-                continue;
-            }
-            [$fqcn] = self::SIMPLE_FK_MAP[$suffix];
-            $column = self::SIMPLE_FK_MAP[$suffix][1];
-            $bucketKey = $fqcn.'@'.$column;
-            $idsGrouped[$bucketKey][$id] = true;
         }
 
         foreach ($idsGrouped as $bucketKey => $idSet) {
@@ -225,6 +278,11 @@ class ChangeRequestDisplayValueService
             return self::POSTING_CATEGORY_LABELS[(string) $value] ?? null;
         }
 
+        $plainLabel = $this->resolvePlainValue($suffix, $value, $modelType);
+        if ($plainLabel !== null) {
+            return $plainLabel;
+        }
+
         if (! isset(self::SIMPLE_FK_MAP[$suffix])) {
             return null;
         }
@@ -251,6 +309,115 @@ class ChangeRequestDisplayValueService
         }
 
         return $label;
+    }
+
+    /**
+     * Labels for coded values that are not foreign keys (flags, statuses, type codes, sizes).
+     */
+    protected function resolvePlainValue(string $suffix, mixed $value, string $modelType): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        if (str_starts_with($suffix, 'is_')) {
+            return $this->booleanLabel($value);
+        }
+
+        if ($suffix === 'password' && $modelType === User::class) {
+            return 'Changed (hidden)';
+        }
+
+        if ($suffix === 'status') {
+            if ($modelType === Staff::class) {
+                return match ((string) $value) {
+                    '1', 'true' => 'Active',
+                    '0', 'false' => 'Inactive',
+                    default => null,
+                };
+            }
+
+            return is_string($value) ? ucfirst(strtolower($value)) : null;
+        }
+
+        if ($suffix === 'level' && $modelType === Staff::class) {
+            $levelNumber = $this->normalizeId($value);
+            if ($levelNumber === null) {
+                return null;
+            }
+            $cacheKey = Level::class.'@level_number:'.$levelNumber;
+            if (! array_key_exists($cacheKey, $this->labelCache)) {
+                $label = Level::query()->where('level_number', $levelNumber)->value('level');
+                $this->labelCache[$cacheKey] = $label !== null ? (string) $label : null;
+            }
+
+            return $this->labelCache[$cacheKey] ?? 'Level '.$levelNumber;
+        }
+
+        if ($suffix === 'document_type') {
+            return self::DOCUMENT_TYPE_LABELS[(string) $value] ?? null;
+        }
+
+        if ($suffix === 'verification_status' && is_string($value)) {
+            return ucfirst(strtolower($value));
+        }
+
+        if ($suffix === 'file_size' && is_numeric($value)) {
+            return $this->humanFileSize((int) $value);
+        }
+
+        return null;
+    }
+
+    protected function booleanLabel(mixed $value): ?string
+    {
+        if (is_bool($value)) {
+            return $value ? 'Yes' : 'No';
+        }
+
+        return match (strtolower((string) $value)) {
+            '1', 'true', 'yes', 'on' => 'Yes',
+            '0', 'false', 'no', 'off' => 'No',
+            default => null,
+        };
+    }
+
+    protected function humanFileSize(int $bytes): string
+    {
+        if ($bytes < 1024) {
+            return $bytes.' B';
+        }
+
+        $kilobytes = $bytes / 1024;
+        if ($kilobytes < 1024) {
+            return round($kilobytes, 1).' KB';
+        }
+
+        return round($kilobytes / 1024, 1).' MB';
+    }
+
+    /**
+     * The current model as an array, with posting keys aliased to the names change requests use
+     * (posting_state_id / prison) so before/after comparisons line up.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function presentModel(ChangeRequest $changeRequest): ?array
+    {
+        $model = $changeRequest->model;
+
+        if (! $model instanceof \Illuminate\Database\Eloquent\Model) {
+            return is_array($model) ? $model : null;
+        }
+
+        $payload = $model->toArray();
+
+        if ($model instanceof StaffPosting) {
+            $payload['posting_state_id'] = $model->state_id;
+            $payload['prison'] = $model->prison_id;
+        }
+
+        return $payload;
     }
 
     /**
@@ -287,28 +454,117 @@ class ChangeRequestDisplayValueService
             return 'Unknown (#'.$id.')';
         }
 
-        if ($type === User::class) {
-            $name = User::query()->whereKey($id)->value('name');
-
-            return $name !== null ? (string) $name : 'Unknown (#'.$id.')';
+        if ($type !== User::class && $type !== Staff::class) {
+            return 'Unknown (#'.$id.')';
         }
 
-        if ($type === Staff::class) {
-            $staff = Staff::query()->whereKey($id)->first();
+        $cacheKey = $this->personCacheKey($type, $id);
+        if (! array_key_exists($cacheKey, $this->labelCache)) {
+            $this->loadPersonLabels($type, [$id]);
+        }
 
-            if (! $staff) {
-                return 'Unknown (#'.$id.')';
+        return $this->labelCache[$cacheKey] ?? 'Unknown (#'.$id.')';
+    }
+
+    /**
+     * Bulk-load names for "<field>_id" + "<field>_type" pairs (verifier, created_by) across payloads.
+     *
+     * @param  array<int, array<string, mixed>>  $flats
+     */
+    protected function warmMorphPairLabels(array $flats, string $idFieldName, string $typeFieldName): void
+    {
+        /** @var array<class-string, array<int, true>> $idsByType */
+        $idsByType = [];
+
+        foreach ($flats as $flat) {
+            foreach ($flat as $dotKey => $value) {
+                if ($dotKey !== $idFieldName && ! str_ends_with($dotKey, '.'.$idFieldName)) {
+                    continue;
+                }
+                $id = $this->normalizeId($value);
+                if ($id === null) {
+                    continue;
+                }
+                $typeKey = substr($dotKey, 0, -strlen($idFieldName)).$typeFieldName;
+                $type = $flat[$typeKey] ?? null;
+                if (($type === User::class || $type === Staff::class)
+                    && ! array_key_exists($this->personCacheKey($type, $id), $this->labelCache)) {
+                    $idsByType[$type][$id] = true;
+                }
             }
-
-            $composed = trim(implode(' ', array_filter([
-                $staff->first_name,
-                $staff->surname,
-            ]))).($staff->service_no !== null && $staff->service_no !== '' ? ' ('.$staff->service_no.')' : '');
-
-            return $composed !== '' ? $composed : 'Unknown (#'.$id.')';
         }
 
-        return 'Unknown (#'.$id.')';
+        foreach ($idsByType as $type => $idSet) {
+            $this->loadPersonLabels($type, array_keys($idSet));
+        }
+    }
+
+    /**
+     * @param  class-string  $type
+     * @param  array<int, int>  $ids
+     */
+    protected function loadPersonLabels(string $type, array $ids): void
+    {
+        $labels = [];
+
+        if ($type === User::class) {
+            $labels = User::query()->whereKey($ids)->pluck('name', 'id')->all();
+        } elseif ($type === Staff::class) {
+            Staff::query()
+                ->whereKey($ids)
+                ->get(['id', 'first_name', 'surname', 'service_no'])
+                ->each(function (Staff $staff) use (&$labels) {
+                    $composed = trim(implode(' ', array_filter([$staff->first_name, $staff->surname])))
+                        .($staff->service_no !== null && $staff->service_no !== '' ? ' ('.$staff->service_no.')' : '');
+                    $labels[$staff->id] = $composed !== '' ? $composed : null;
+                });
+        }
+
+        foreach ($ids as $id) {
+            $label = $labels[$id] ?? null;
+            $this->labelCache[$this->personCacheKey($type, $id)] = $label !== null ? (string) $label : null;
+        }
+    }
+
+    /**
+     * Bulk-load staff level labels (stored by level number) across payloads.
+     *
+     * @param  array<int, array<string, mixed>>  $flats
+     */
+    protected function warmLevelLabels(array $flats): void
+    {
+        $levelNumbers = [];
+
+        foreach ($flats as $flat) {
+            foreach ($flat as $dotKey => $value) {
+                if ($this->lastSegment($dotKey) !== 'level') {
+                    continue;
+                }
+                $levelNumber = $this->normalizeId($value);
+                if ($levelNumber !== null && ! array_key_exists(Level::class.'@level_number:'.$levelNumber, $this->labelCache)) {
+                    $levelNumbers[$levelNumber] = true;
+                }
+            }
+        }
+
+        if ($levelNumbers === []) {
+            return;
+        }
+
+        $labels = Level::query()->whereIn('level_number', array_keys($levelNumbers))->pluck('level', 'level_number');
+
+        foreach (array_keys($levelNumbers) as $levelNumber) {
+            $label = $labels->get($levelNumber);
+            $this->labelCache[Level::class.'@level_number:'.$levelNumber] = $label !== null ? (string) $label : null;
+        }
+    }
+
+    /**
+     * @param  class-string  $type
+     */
+    protected function personCacheKey(string $type, int $id): string
+    {
+        return 'person:'.$type.':'.$id;
     }
 
     /**

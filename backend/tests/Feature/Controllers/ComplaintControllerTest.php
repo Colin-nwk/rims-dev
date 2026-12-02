@@ -53,6 +53,7 @@ class ComplaintControllerTest extends TestCase
             'subject' => 'Test Complaint',
             'category' => 'IT',
             'priority' => 'high',
+            'message' => 'The payroll portal shows the wrong salary band.',
         ];
 
         $response = $this->postJson('/api/v1/complaints', $data);

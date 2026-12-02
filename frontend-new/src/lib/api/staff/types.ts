@@ -260,6 +260,7 @@ export interface AssignRoleDTO {
 // Staff filters for list query
 export interface StaffFilters {
   staff_status_id?: number;
+  posting_category?: PostingCategory | "none";
   posting_state_id?: number;
   prison?: number;
   sex?: string;

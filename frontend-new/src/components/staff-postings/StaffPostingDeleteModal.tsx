@@ -33,10 +33,10 @@ export function StaffPostingDeleteModal({
           <AlertTriangle className="w-8 h-8 text-red-600" />
         </div>
         <h3 className="mb-2 text-lg font-semibold text-slate-900">
-          Delete Staff Posting
+          Request Posting Deletion
         </h3>
         <p className="mb-4 text-sm text-slate-600">
-          Are you sure you want to delete the posting for{" "}
+          Submit a request to delete the posting for{" "}
           <span className="font-semibold text-slate-900">
             {posting.station_name}
           </span>
@@ -51,7 +51,8 @@ export function StaffPostingDeleteModal({
           </p>
         </div>
         <p className="mb-6 text-xs text-red-600">
-          This action cannot be undone.
+          The posting is not deleted until an approver approves this request.
+          Once approved, it cannot be recovered.
         </p>
       </div>
 
@@ -66,7 +67,7 @@ export function StaffPostingDeleteModal({
           disabled={isLoading}
         >
           <Trash2 className="w-4 h-4 mr-2" />
-          Delete Posting
+          Submit Deletion Request
         </Button>
       </ModalFooter>
     </Modal>

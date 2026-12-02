@@ -141,6 +141,21 @@ class RimsMigrationService
         return $this->result();
     }
 
+    /**
+     * Posting category for a legacy staff record (legacy state 38 was National Headquarters).
+     */
+    protected function legacyPostingCategory(object $oldStaffRecord): ?string
+    {
+        $stateId = $this->parseInteger($oldStaffRecord->assigned_state);
+
+        return match (true) {
+            (bool) $this->parseInteger($oldStaffRecord->prison) => PostingResolver::CUSTODIAL_CENTER,
+            $stateId === PostingResolver::LEGACY_HEADQUARTERS_STATE_ID => PostingResolver::HEADQUARTERS,
+            (bool) $stateId => PostingResolver::STATE,
+            default => null,
+        };
+    }
+
     protected function mapStaffData(object $oldStaffRecord, string $timestamp, string $fallbackPasswordHash): array
     {
         $staff = [
@@ -148,10 +163,10 @@ class RimsMigrationService
             'email' => filled(trim((string) $oldStaffRecord->email)) ? trim((string) $oldStaffRecord->email) : null,
             'password' => $oldStaffRecord->pwrd ?: $fallbackPasswordHash,
             'phone_number' => $oldStaffRecord->phone,
-            'posting_category' => $this->parseInteger($oldStaffRecord->prison)
-                ? PostingResolver::CUSTODIAL_CENTER
-                : ($this->parseInteger($oldStaffRecord->assigned_state) ? PostingResolver::STATE : null),
-            'posting_state_id' => $this->parseInteger($oldStaffRecord->assigned_state),
+            'posting_category' => $this->legacyPostingCategory($oldStaffRecord),
+            'posting_state_id' => $this->legacyPostingCategory($oldStaffRecord) === PostingResolver::HEADQUARTERS
+                ? null
+                : $this->parseInteger($oldStaffRecord->assigned_state),
             'prison' => $this->parseInteger($oldStaffRecord->prison),
             'surname' => $oldStaffRecord->sname,
             'first_name' => $oldStaffRecord->fname,

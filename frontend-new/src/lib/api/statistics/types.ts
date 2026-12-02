@@ -1,3 +1,4 @@
+import type { PostingCategory } from "@/lib/helpers/postingLocation";
 /**
  * Statistics Types
  * Type definitions for statistics API responses
@@ -46,6 +47,7 @@ export interface AllStatistics {
   marital_status: StatItem[];
   state_of_origin: StatItem[];
   posting_state: StatItem[];
+  posting_category?: StatItem[];
   present_rank: StatItem[];
   level: StatItem[];
   department: StatItem[];
@@ -63,9 +65,57 @@ export interface AllStatistics {
   promotion_eligibility?: StatItem[];
 }
 
+// One tab of the Statistics page, loaded with GET /statistics?section=...
+export type StatisticsSection =
+  | "overview"
+  | "demographics"
+  | "locations"
+  | "ranks"
+  | "eligibility"
+  | "documents";
+
+export interface StatisticsSections {
+  overview: {
+    overview: OverviewStats;
+    gender: StatItem[];
+    marital_status: StatItem[];
+    department: StatItem[];
+    staff_status: StatItem[];
+    appointment_by_year: StatItem[];
+    appointment_by_month: StatItem[];
+    appointment_summary: AppointmentTrendsSummary;
+  };
+  demographics: {
+    age_groups: StatItem[];
+    education_type: StatItem[];
+    level: StatItem[];
+  };
+  locations: {
+    state_of_origin: StatItem[];
+    posting_category: StatItem[];
+    posting_state: StatItem[];
+    zone: StatItem[];
+    prison: StatItem[];
+    lga: StatItem[];
+  };
+  ranks: {
+    present_rank: StatItem[];
+    initial_rank: StatItem[];
+  };
+  eligibility: {
+    retirement_eligibility: StatItem[];
+    promotion_eligibility: StatItem[];
+  };
+  documents: {
+    document_verification: StatItem[];
+    document_expiry: StatItem[];
+  };
+}
+
 // Filters for statistics queries
 export interface StatisticsFilters {
   state_of_origin?: string;
+  posting_category?: PostingCategory | "none";
   posting_state_id?: number;
   sex?: string;
   present_rank?: string;
@@ -74,7 +124,7 @@ export interface StatisticsFilters {
   staff_status_id?: number;
   work_distribution_id?: number;
   training_institute_id?: number;
-  zone_id?: string;
+  zone_id?: number;
   year_from?: string;
   year_to?: string;
   marital_status?: string;
@@ -218,7 +268,7 @@ export const CHART_COLORS = {
     "#134e4a",
     "#115e59",
   ],
-  eligibility: ["#10b981", "#f59e0b", "#ef4444"],
+  eligibility: ["#10b981", "#f59e0b", "#ef4444", "#94a3b8"],
   documents: ["#22c55e", "#eab308", "#ef4444", "#94a3b8"],
   prison: ["#8b5cf6", "#a78bfa", "#c4b5fd", "#ddd6fe", "#ede9fe"],
   lga: ["#f97316", "#fb923c", "#fdba74", "#fed7aa", "#ffedd5"],

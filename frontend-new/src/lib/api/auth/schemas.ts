@@ -51,10 +51,7 @@ export const resetPasswordSchema = z
     email: z.string().email("Enter a valid email address"),
     password: z
       .string({ error: "Password is required" })
-      .min(8, "Password must be at least 8 characters")
-      .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
-      .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-      .regex(/[0-9]/, "Password must contain at least one number"),
+      .min(5, "Password must be at least 5 characters"),
     password_confirmation: z
       .string({ error: "Please confirm your password" })
       .min(1, "Please confirm your password"),
@@ -75,10 +72,7 @@ export const staffResetPasswordSchema = z
       .min(1, "Service number is required"),
     password: z
       .string({ error: "Password is required" })
-      .min(8, "Password must be at least 8 characters")
-      .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
-      .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-      .regex(/[0-9]/, "Password must contain at least one number"),
+      .min(5, "Password must be at least 5 characters"),
     password_confirmation: z
       .string({ error: "Please confirm your password" })
       .min(1, "Please confirm your password"),
@@ -184,10 +178,7 @@ export const setPasswordSchema = z
     ippis: z.string(),
     password: z
       .string({ error: "Password is required" })
-      .min(8, "Password must be at least 8 characters")
-      .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
-      .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-      .regex(/[0-9]/, "Password must contain at least one number"),
+      .min(5, "Password must be at least 5 characters"),
     password_confirmation: z
       .string({ error: "Please confirm your password" })
       .min(1, "Please confirm your password"),

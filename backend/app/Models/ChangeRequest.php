@@ -13,6 +13,20 @@ class ChangeRequest extends Model
 
     public $filterable = ['status', 'type', 'model_type', 'service_no', 'requested_by_id'];
 
+    /**
+     * Statuses a change request can be in.
+     *
+     * @var list<string>
+     */
+    public const STATUSES = ['PENDING', 'APPROVED', 'REJECTED'];
+
+    /**
+     * Columns the list may be sorted by.
+     *
+     * @var list<string>
+     */
+    public const SORTABLE = ['created_at', 'updated_at', 'status', 'type', 'service_no'];
+
     protected $fillable = [
         'model_type',
         'model_id',
@@ -30,6 +44,30 @@ class ChangeRequest extends Model
         'data' => 'array',
     ];
 
+    /**
+     * Filter by one status or several: "APPROVED", "APPROVED,REJECTED" or ["APPROVED", "REJECTED"].
+     * Unknown values are ignored; if none are valid, no status filter is applied.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<ChangeRequest>  $query
+     * @param  string|array<int, string>|null  $value
+     */
+    public function filterStatus($query, string|array|null $value): void
+    {
+        $statuses = collect(is_array($value) ? $value : explode(',', (string) $value))
+            ->map(fn ($status) => strtoupper(trim((string) $status)))
+            ->filter(fn (string $status) => in_array($status, self::STATUSES, true))
+            ->unique()
+            ->values();
+
+        if ($statuses->isEmpty()) {
+            return;
+        }
+
+        $statuses->count() === 1
+            ? $query->where('status', $statuses->first())
+            : $query->whereIn('status', $statuses->all());
+    }
+
     public function requestedBy()
     {
         return $this->morphTo();
@@ -43,6 +81,39 @@ class ChangeRequest extends Model
     public function model()
     {
         return $this->morphTo();
+    }
+
+    /**
+     * Free-text search over the service number, the email or name in the request data,
+     * the staff member or user the request is about, and whoever submitted it.
+     */
+    public function scopeSearchTerm($query, ?string $term)
+    {
+        $term = trim((string) $term);
+        if ($term === '') {
+            return $query;
+        }
+
+        $like = '%'.$term.'%';
+        $staffColumns = ['email', 'surname', 'first_name', 'service_no'];
+        $userColumns = ['email', 'name'];
+
+        $matchColumns = fn (array $columns) => function ($subQuery) use ($columns, $like) {
+            $subQuery->where(function ($group) use ($columns, $like) {
+                foreach ($columns as $column) {
+                    $group->orWhere($column, 'like', $like);
+                }
+            });
+        };
+
+        return $query->where(function ($q) use ($like, $staffColumns, $userColumns, $matchColumns) {
+            $q->where('service_no', 'like', $like)
+                ->orWhere('data->email', 'like', $like)
+                ->orWhereHasMorph('model', [Staff::class], $matchColumns($staffColumns))
+                ->orWhereHasMorph('model', [User::class], $matchColumns($userColumns))
+                ->orWhereHasMorph('requestedBy', [Staff::class], $matchColumns($staffColumns))
+                ->orWhereHasMorph('requestedBy', [User::class], $matchColumns($userColumns));
+        });
     }
 
     public function scopeVisibleTo($query, $user)

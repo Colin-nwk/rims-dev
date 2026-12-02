@@ -3,39 +3,32 @@ import { Link } from "react-router-dom";
 import { Formik, Form, type FormikHelpers } from "formik";
 import { toFormikValidationSchema } from "zod-formik-adapter";
 import { toast } from "react-toastify";
-import ReactQuill from "react-quill-new";
-import "react-quill-new/dist/quill.snow.css";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import AuthLayout from "@/layouts/AuthLayout";
 import {
   publicComplaintSchema,
+  PUBLIC_COMPLAINT_MESSAGE_MAX,
   RELATED_TO_OPTIONS,
   useSubmitPublicComplaint,
   type PublicComplaintFormData,
 } from "@/lib/api/complaints";
+import { applyServerErrors } from "@/lib/forms/applyServerErrors";
 import { AlertTriangle, CheckCircle, Send } from "lucide-react";
 
-const quillModules = {
-  toolbar: [
-    [{ header: [1, 2, 3, false] }],
-    ["bold", "italic", "underline"],
-    [{ list: "ordered" }, { list: "bullet" }],
-    [{ align: [] }],
-    ["clean"],
-  ],
-};
-
-const quillFormats = [
-  "header",
-  "bold",
-  "italic",
-  "underline",
-  "list",
-  "bullet",
-  "align",
-];
+const FORM_FIELDS = [
+  "first_name",
+  "other_names",
+  "last_name",
+  "phone_number",
+  "ippis",
+  "service_no",
+  "email",
+  "related_to",
+  "subject",
+  "message",
+] as const;
 
 export default function Complaint() {
   const [isSubmitted, setIsSubmitted] = useState(false);
@@ -59,26 +52,27 @@ export default function Complaint() {
 
   const handleSubmit = (
     values: PublicComplaintFormData,
-    { setSubmitting, resetForm }: FormikHelpers<PublicComplaintFormData>,
+    helpers: FormikHelpers<PublicComplaintFormData>,
   ) => {
     setSubmitError(null);
     submitComplaint(values, {
       onSuccess: () => {
         toast.success("Your complaint has been submitted successfully!");
         setIsSubmitted(true);
-        resetForm();
+        helpers.resetForm();
       },
       onError: (error) => {
-        const errorMessage =
+        if (applyServerErrors(error, helpers, FORM_FIELDS)) {
+          setSubmitError("Please correct the highlighted fields.");
+          return;
+        }
+        setSubmitError(
           error.message ||
-          "Failed to submit complaint. Please verify your details.";
-        setSubmitError(errorMessage);
-        toast.error(errorMessage);
-        setSubmitting(false);
+            "Failed to submit complaint. Please verify your details.",
+        );
+        window.scrollTo({ top: 0, behavior: "smooth" });
       },
-      onSettled: () => {
-        setSubmitting(false);
-      },
+      onSettled: () => helpers.setSubmitting(false),
     });
   };
 
@@ -171,10 +165,9 @@ export default function Complaint() {
             touched,
             isSubmitting: formSubmitting,
             getFieldProps,
-            setFieldValue,
             values,
           }) => (
-            <Form className="space-y-4 sm:space-y-5">
+            <Form className="space-y-4 sm:space-y-5" noValidate>
               {/* Row 1: Names */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <Input
@@ -247,10 +240,14 @@ export default function Complaint() {
                   {...getFieldProps("email")}
                 />
                 <div className="space-y-1.5">
-                  <label className="block text-sm font-medium text-slate-700">
+                  <label
+                    htmlFor="complaint-related-to"
+                    className="block text-sm font-medium text-slate-700"
+                  >
                     Related To
                   </label>
                   <select
+                    id="complaint-related-to"
                     className={`w-full px-3 py-2.5 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors ${
                       touched.related_to && errors.related_to
                         ? "border-red-500"
@@ -282,32 +279,42 @@ export default function Complaint() {
                 {...getFieldProps("subject")}
               />
 
-              {/* Row 5: Message (Rich Text Editor) */}
+              {/* Row 5: Message (plain text; line breaks are kept) */}
               <div className="space-y-1.5">
-                <label className="block text-sm font-medium text-slate-700">
+                <label
+                  htmlFor="complaint-message"
+                  className="block text-sm font-medium text-slate-700"
+                >
                   Message
+                  <span className="ml-1 text-red-500">*</span>
                 </label>
-                <div
-                  className={`bg-white rounded-lg border ${
+                <textarea
+                  id="complaint-message"
+                  rows={7}
+                  maxLength={PUBLIC_COMPLAINT_MESSAGE_MAX}
+                  placeholder="Describe the problem and anything an administrator needs to know..."
+                  disabled={isSubmitting || formSubmitting}
+                  aria-invalid={touched.message && !!errors.message}
+                  aria-describedby="complaint-message-help"
+                  className={`w-full px-3 py-2.5 text-sm bg-white border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 disabled:opacity-60 ${
                     touched.message && errors.message
                       ? "border-red-500"
                       : "border-slate-300"
                   }`}
+                  {...getFieldProps("message")}
+                />
+                <div
+                  id="complaint-message-help"
+                  className="flex justify-between gap-2 text-xs"
                 >
-                  <ReactQuill
-                    theme="snow"
-                    value={values.message}
-                    onChange={(content) => setFieldValue("message", content)}
-                    modules={quillModules}
-                    formats={quillFormats}
-                    placeholder="Enter your message here..."
-                    readOnly={isSubmitting || formSubmitting}
-                    className="[&_.ql-container]:min-h-[150px] [&_.ql-editor]:min-h-[150px] [&_.ql-toolbar]:rounded-t-lg [&_.ql-container]:rounded-b-lg [&_.ql-toolbar]:border-0 [&_.ql-toolbar]:border-b [&_.ql-container]:border-0"
-                  />
+                  <span className="text-red-500">
+                    {touched.message && errors.message ? errors.message : ""}
+                  </span>
+                  <span className="text-slate-500 shrink-0">
+                    {values.message.length.toLocaleString()} /{" "}
+                    {PUBLIC_COMPLAINT_MESSAGE_MAX.toLocaleString()}
+                  </span>
                 </div>
-                {touched.message && errors.message && (
-                  <p className="text-xs text-red-500">{errors.message}</p>
-                )}
               </div>
 
               {/* Submit Button */}

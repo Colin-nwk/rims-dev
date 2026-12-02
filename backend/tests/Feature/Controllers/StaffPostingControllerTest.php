@@ -54,24 +54,33 @@ class StaffPostingControllerTest extends TestCase
         $this->assertGreaterThanOrEqual(3, $response->json('data.total'));
     }
 
-    public function test_staff_can_view_all_postings_without_permission()
+    public function test_staff_only_see_their_own_postings()
     {
         $staff = Staff::factory()->create();
 
-        $uniquePrefix = 'TEST_STAFF_'.uniqid();
-        StaffPosting::factory()->count(2)->create(['station_name' => $uniquePrefix.' Farm A']);
-        StaffPosting::factory()->create([
-            'service_no' => Staff::factory()->create()->service_no,
-            'type' => 'training_school',
-            'station_name' => $uniquePrefix.' Abuja Training School',
-            'status' => 'active',
-        ]);
+        StaffPosting::factory()->count(2)->create(['service_no' => $staff->service_no]);
+        StaffPosting::factory()->create(['service_no' => Staff::factory()->create()->service_no]);
 
         $response = $this->actingAs($staff, 'sanctum')->getJson('/api/v1/staff-postings');
 
         $response->assertStatus(200);
-        // Verify at least our 3 postings are included
-        $this->assertGreaterThanOrEqual(3, $response->json('data.total'));
+        $this->assertSame(2, $response->json('data.total'));
+        $this->assertSame(
+            [$staff->service_no],
+            collect($response->json('data.data'))->pluck('service_no')->unique()->values()->all()
+        );
+    }
+
+    public function test_staff_cannot_widen_the_postings_list_with_a_service_number_filter()
+    {
+        $staff = Staff::factory()->create();
+        $other = Staff::factory()->create();
+        StaffPosting::factory()->create(['service_no' => $other->service_no]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/staff-postings?service_no='.$other->service_no)
+            ->assertOk()
+            ->assertJsonPath('data.total', 0);
     }
 
     public function test_can_filter_postings_by_type()
@@ -620,6 +629,7 @@ class StaffPostingControllerTest extends TestCase
             'service_no' => $staff->service_no,
             'station_name' => 'Current Station',
             'status' => 'active',
+            'start_date' => '2024-01-01',
         ]);
 
         $response = $this->actingAs($user, 'sanctum')
@@ -650,7 +660,7 @@ class StaffPostingControllerTest extends TestCase
     // DESTROY TESTS
     // ======================================================================
 
-    public function test_user_with_delete_permission_can_delete_posting()
+    public function test_user_with_delete_permission_submits_posting_deletion_for_approval()
     {
         $user = User::factory()->create();
         \Illuminate\Support\Facades\Gate::define('staff-posting.delete', fn () => true);
@@ -660,17 +670,20 @@ class StaffPostingControllerTest extends TestCase
         $response = $this->actingAs($user, 'sanctum')
             ->deleteJson("/api/v1/staff-postings/{$posting->id}");
 
-        $response->assertStatus(200)
-            ->assertJsonPath('message', 'Staff posting deleted successfully');
+        $response->assertStatus(202)
+            ->assertJsonPath('message', 'Staff posting deletion submitted for approval')
+            ->assertJsonPath('data.type', 'DELETE')
+            ->assertJsonPath('data.status', 'PENDING');
 
-        $this->assertDatabaseMissing('staff_postings', [
+        $this->assertDatabaseHas('staff_postings', [
             'id' => $posting->id,
         ]);
     }
 
-    public function test_deleting_active_posting_clears_staff_station()
+    public function test_approving_active_posting_deletion_clears_staff_station()
     {
         $user = User::factory()->create();
+        $admin = User::factory()->create();
         \Illuminate\Support\Facades\Gate::define('staff-posting.delete', fn () => true);
 
         $staff = Staff::factory()->create(['station' => 'To Be Deleted']);
@@ -684,11 +697,15 @@ class StaffPostingControllerTest extends TestCase
         $response = $this->actingAs($user, 'sanctum')
             ->deleteJson("/api/v1/staff-postings/{$posting->id}");
 
-        $response->assertStatus(200);
+        $response->assertStatus(202);
 
-        // Verify staff station was cleared
-        $staff->refresh();
-        $this->assertNull($staff->station);
+        // Nothing changes until the request is approved
+        $this->assertSame('To Be Deleted', $staff->fresh()->station);
+
+        app(\App\Services\ChangeRequestService::class)->approve($response->json('data.id'), $admin);
+
+        $this->assertDatabaseMissing('staff_postings', ['id' => $posting->id]);
+        $this->assertNull($staff->fresh()->station);
     }
 
     public function test_unauthorized_user_cannot_delete_posting()

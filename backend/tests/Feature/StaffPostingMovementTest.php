@@ -55,13 +55,161 @@ class StaffPostingMovementTest extends TestCase
         $this->assertSame('Koton Karfe, Kogi', $resolver->label($normalized));
     }
 
-    public function test_resolver_maps_headquarters_to_headquarters_state(): void
+    public function test_resolver_gives_headquarters_no_state_or_zone(): void
+    {
+        $zone = Zone::factory()->create();
+
+        $normalized = app(PostingResolver::class)->normalize([
+            'posting_category' => 'headquarters',
+            'posting_state_id' => 999,
+            'zone_id' => $zone->id,
+        ]);
+
+        $this->assertNull($normalized['posting_state_id']);
+        $this->assertNull($normalized['zone_id']);
+        $this->assertSame('National Headquarters', app(PostingResolver::class)->label($normalized));
+    }
+
+    public function test_completing_active_posting_clears_current_posting(): void
+    {
+        $state = State::factory()->create();
+        $staff = Staff::factory()->create();
+        $service = app(StaffPostingService::class);
+        $posting = $service->recordMovement(
+            $staff,
+            app(PostingResolver::class)->normalize(['posting_category' => 'state', 'posting_state_id' => $state->id]),
+            '2024-01-01'
+        );
+
+        $service->completePosting($posting, '2024-06-01');
+
+        $staff->refresh();
+        $this->assertNull($staff->posting_category);
+        $this->assertNull($staff->posting_state_id);
+        $this->assertNull($staff->station);
+    }
+
+    public function test_deleting_active_posting_falls_back_to_other_active_posting(): void
+    {
+        $state = State::factory()->create(['state' => 'Kwara']);
+        $staff = Staff::factory()->create();
+        $other = StaffPosting::create([
+            'service_no' => $staff->service_no,
+            'posting_category' => 'state',
+            'state_id' => $state->id,
+            'station_name' => 'Kwara Command',
+            'start_date' => '2023-01-01',
+            'status' => 'active',
+        ]);
+        $current = StaffPosting::create([
+            'service_no' => $staff->service_no,
+            'posting_category' => 'headquarters',
+            'station_name' => 'National Headquarters',
+            'start_date' => '2024-01-01',
+            'status' => 'active',
+        ]);
+
+        app(StaffPostingService::class)->delete($current->id);
+
+        $staff->refresh();
+        $this->assertSame('state', $staff->posting_category);
+        $this->assertSame($state->id, (int) $staff->posting_state_id);
+        $this->assertSame('Kwara Command', $staff->station);
+        $this->assertTrue($other->fresh()->status === 'active');
+    }
+
+    public function test_postings_list_filters_by_category_state_prison_and_institute(): void
+    {
+        $state = State::factory()->create();
+        $otherState = State::factory()->create();
+        $prison = Prison::factory()->create(['state_id' => $state->id]);
+        $institute = TrainingInstitute::create(['name' => 'Staff College', 'status' => true]);
+        $staff = Staff::factory()->create();
+
+        $stateCommand = StaffPosting::create([
+            'service_no' => $staff->service_no,
+            'posting_category' => 'state',
+            'state_id' => $state->id,
+            'station_name' => 'State Command',
+            'start_date' => '2024-01-01',
+            'status' => 'completed',
+        ]);
+        $otherStateCommand = StaffPosting::create([
+            'service_no' => $staff->service_no,
+            'posting_category' => 'state',
+            'state_id' => $otherState->id,
+            'station_name' => 'Other State Command',
+            'start_date' => '2024-01-01',
+            'status' => 'completed',
+        ]);
+        $center = StaffPosting::create([
+            'service_no' => $staff->service_no,
+            'posting_category' => 'custodial_center',
+            'state_id' => $state->id,
+            'prison_id' => $prison->id,
+            'station_name' => 'Center',
+            'start_date' => '2024-02-01',
+            'status' => 'completed',
+        ]);
+        $special = StaffPosting::create([
+            'service_no' => $staff->service_no,
+            'posting_category' => 'special_institute',
+            'training_institute_id' => $institute->id,
+            'station_name' => 'Institute',
+            'start_date' => '2024-03-01',
+            'status' => 'active',
+        ]);
+
+        $service = app(StaffPostingService::class);
+        $ids = fn (array $filters) => $service->allWithRelationships($filters)->pluck('id')->sort()->values()->all();
+
+        $this->assertSame([$stateCommand->id, $otherStateCommand->id], $ids(['posting_category' => 'state']));
+        $this->assertSame([$stateCommand->id, $center->id], $ids(['posting_state_id' => $state->id]));
+        $this->assertSame([$center->id], $ids(['posting_category' => 'custodial_center', 'prison' => $prison->id]));
+        $this->assertSame([$special->id], $ids(['training_institute_id' => $institute->id]));
+        $this->assertSame(
+            [$stateCommand->id, $otherStateCommand->id, $center->id, $special->id],
+            $ids(['search' => $staff->surname])
+        );
+        $this->assertSame([], $ids(['search' => 'no-such-staff-name']));
+    }
+
+    public function test_headquarters_pseudo_state_migration_clears_references(): void
     {
         $hq = State::factory()->create(['state' => 'National Headquarters']);
+        $real = State::factory()->create();
+        $hqStaff = Staff::factory()->create(['posting_category' => 'headquarters', 'posting_state_id' => $hq->id, 'zone_id' => 2]);
+        $legacyStaff = Staff::factory()->create(['posting_category' => 'state', 'posting_state_id' => $hq->id]);
+        $stateStaff = Staff::factory()->create(['posting_category' => 'state', 'posting_state_id' => $real->id]);
+        $posting = StaffPosting::create(['service_no' => $hqStaff->service_no, 'posting_category' => 'headquarters', 'state_id' => $hq->id, 'status' => 'active']);
 
-        $normalized = app(PostingResolver::class)->normalize(['posting_category' => 'headquarters', 'posting_state_id' => 999]);
+        (require database_path('migrations/2026_12_02_100000_remove_headquarters_pseudo_state.php'))->up();
 
-        $this->assertSame($hq->id, $normalized['posting_state_id']);
+        $this->assertDatabaseMissing('states', ['id' => $hq->id]);
+        $this->assertNull($hqStaff->fresh()->posting_state_id);
+        $this->assertNull($hqStaff->fresh()->zone_id);
+        $this->assertSame('headquarters', $legacyStaff->fresh()->posting_category);
+        $this->assertSame($real->id, (int) $stateStaff->fresh()->posting_state_id);
+        $this->assertNull($posting->fresh()->state_id);
+    }
+
+    public function test_reference_data_cleanup_normalises_origin_and_clears_stale_institutes(): void
+    {
+        State::factory()->create(['state' => 'Borno']);
+        State::factory()->create(['state' => 'F.C.T.']);
+        $institute = TrainingInstitute::create(['name' => 'Borstal Kaduna', 'status' => true]);
+        $borno = Staff::factory()->create(['state_of_origin' => 'BORNO', 'posting_category' => 'state', 'training_institute_id' => $institute->id]);
+        $fct = Staff::factory()->create(['state_of_origin' => 'FCT']);
+        $unknown = Staff::factory()->create(['state_of_origin' => 'ATLANTIS']);
+        $posted = Staff::factory()->create(['posting_category' => 'special_institute', 'training_institute_id' => $institute->id]);
+
+        (require database_path('migrations/2026_12_02_100100_clean_staff_reference_data.php'))->up();
+
+        $this->assertSame('Borno', $borno->fresh()->state_of_origin);
+        $this->assertSame('F.C.T.', $fct->fresh()->state_of_origin);
+        $this->assertSame('ATLANTIS', $unknown->fresh()->state_of_origin);
+        $this->assertNull($borno->fresh()->training_institute_id);
+        $this->assertSame($institute->id, (int) $posted->fresh()->training_institute_id);
     }
 
     public function test_resolver_returns_null_without_category(): void

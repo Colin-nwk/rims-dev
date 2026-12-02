@@ -11,7 +11,7 @@ import {
   flexRender,
 } from "@tanstack/react-table";
 import { Staff } from "@/lib/api/staff";
-import { getFileUrl } from "@/lib/api";
+import { getPhotoThumbUrl } from "@/lib/api/apiClient";
 import {
   ChevronUp,
   ChevronDown,
@@ -111,8 +111,12 @@ export const StaffTable: React.FC<StaffTableProps> = ({
         <div className="flex items-center gap-3">
           {row.original.photo ? (
             <img
-              src={getFileUrl(row.original.photo, row.original.updated_at)}
+              src={getPhotoThumbUrl(row.original.photo, row.original.updated_at)}
               alt={`${row.original.first_name} ${row.original.surname}`}
+              loading="lazy"
+              decoding="async"
+              width={40}
+              height={40}
               className="object-cover w-10 h-10 border-2 rounded-full border-slate-200"
               onError={(e) => {
                 e.currentTarget.style.display = "none";

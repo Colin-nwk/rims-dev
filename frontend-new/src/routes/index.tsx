@@ -1,46 +1,48 @@
+import { Suspense } from "react";
 import { Navigate } from "react-router-dom";
+import { StatisticsPageSkeleton } from "@/components/statistics/ChartSkeleton";
+import { PageLoader } from "@/components/ui/PageLoader";
 import {
   ProtectedRoute,
   GuestRoute,
   AdminOnlyRoute,
   StaffOnlyRoute,
-  PermissionRoute,
+  RequirePermission,
 } from "./guards";
 import { ROUTES } from "./constants";
 import { RedirectWithQuery } from "./RedirectWithQuery";
+import { lazyPage } from "./lazyPage";
 
-// Auth pages
+// Sign-in pages load immediately: they are small and are where every visit starts.
 import AdminLogin from "@/pages/auth/AdminLogin";
 import StaffLogin from "@/pages/auth/StaffLogin";
 import Register from "@/pages/auth/Register";
 import ForgotPassword from "@/pages/auth/ForgotPassword";
 import ResetPassword from "@/pages/auth/ResetPassword";
-import PublicComplaint from "@/pages/auth/Complaint";
-
-// Protected pages
-import DashboardRouter from "@/pages/Dashboard/DashboardRouter";
-import QualificationsRouter from "@/pages/Qualifications/QualificationsRouter";
-import PersonnelDocumentsRouter from "@/pages/PersonnelDocuments/PersonnelDocumentsRouter";
-import Complaints from "@/pages/Complaints";
-import StaffDirectory from "@/pages/staff/StaffDirectory";
-import CreateStaffFormPage from "@/pages/staff/CreateStaffFormPage";
-import EditStaffFormPage from "@/pages/staff/EditStaffFormPage";
-import StaffViewPage from "@/pages/staff/StaffViewPage";
-import CareerHistoryView from "@/pages/staff/CareerHistoryView";
-import CareerHistoryCreate from "@/pages/staff/CareerHistoryCreate";
-import AdminUsers from "@/pages/AdminUsers";
-import Approvals from "@/pages/Approvals";
-import ChangeRequests from "@/pages/ChangeRequests";
-import Statistics from "@/pages/Statistics";
-import StaffReports from "@/pages/StaffReports";
-import RolesPermissions from "@/pages/RolesPermissions";
-import Profile from "@/pages/Profile";
-import StaffPostings from "@/pages/StaffPostings";
-
-// Public pages
-import StaffProfile from "@/pages/staff/StaffProfile";
 import HealthCheck from "@/pages/HealthCheck";
 import NotFound from "@/pages/NotFound";
+
+// Everything else is downloaded on first visit, keeping it out of the sign-in bundle.
+const PublicComplaint = lazyPage(() => import("@/pages/auth/Complaint"));
+const StaffProfile = lazyPage(() => import("@/pages/staff/StaffProfile"));
+const Statistics = lazyPage(() => import("@/pages/Statistics"));
+const DashboardRouter = lazyPage(() => import("@/pages/Dashboard/DashboardRouter"));
+const QualificationsRouter = lazyPage(() => import("@/pages/Qualifications/QualificationsRouter"));
+const PersonnelDocumentsRouter = lazyPage(() => import("@/pages/PersonnelDocuments/PersonnelDocumentsRouter"));
+const Complaints = lazyPage(() => import("@/pages/Complaints"));
+const StaffDirectory = lazyPage(() => import("@/pages/staff/StaffDirectory"));
+const CreateStaffFormPage = lazyPage(() => import("@/pages/staff/CreateStaffFormPage"));
+const EditStaffFormPage = lazyPage(() => import("@/pages/staff/EditStaffFormPage"));
+const StaffViewPage = lazyPage(() => import("@/pages/staff/StaffViewPage"));
+const CareerHistoryView = lazyPage(() => import("@/pages/staff/CareerHistoryView"));
+const CareerHistoryCreate = lazyPage(() => import("@/pages/staff/CareerHistoryCreate"));
+const AdminUsers = lazyPage(() => import("@/pages/AdminUsers"));
+const Approvals = lazyPage(() => import("@/pages/Approvals"));
+const ChangeRequests = lazyPage(() => import("@/pages/ChangeRequests"));
+const StaffReports = lazyPage(() => import("@/pages/StaffReports"));
+const RolesPermissions = lazyPage(() => import("@/pages/RolesPermissions"));
+const Profile = lazyPage(() => import("@/pages/Profile"));
+const StaffPostings = lazyPage(() => import("@/pages/StaffPostings"));
 
 export const routes = [
   // Public routes - (no auth or redirection required)
@@ -56,11 +58,19 @@ export const routes = [
   },
   {
     path: ROUTES.STAFF_PROFILE,
-    element: <StaffProfile />,
+    element: (
+      <Suspense fallback={<PageLoader fullScreen />}>
+        <StaffProfile />
+      </Suspense>
+    ),
   },
   {
     path: ROUTES.PUBLIC_COMPLAINT,
-    element: <PublicComplaint />,
+    element: (
+      <Suspense fallback={<PageLoader fullScreen />}>
+        <PublicComplaint />
+      </Suspense>
+    ),
   },
 
   // Guest routes - redirect to dashboard if already authenticated
@@ -102,15 +112,27 @@ export const routes = [
       // Routes accessible to all authenticated users
       {
         path: ROUTES.QUALIFICATIONS,
-        element: <QualificationsRouter />,
+        element: (
+          <RequirePermission path={ROUTES.QUALIFICATIONS}>
+            <QualificationsRouter />
+          </RequirePermission>
+        ),
       },
       {
         path: ROUTES.PERSONNEL_DOCUMENTS,
-        element: <PersonnelDocumentsRouter />,
+        element: (
+          <RequirePermission path={ROUTES.PERSONNEL_DOCUMENTS}>
+            <PersonnelDocumentsRouter />
+          </RequirePermission>
+        ),
       },
       {
         path: ROUTES.HELP_DESK,
-        element: <Complaints />,
+        element: (
+          <RequirePermission path={ROUTES.HELP_DESK}>
+            <Complaints />
+          </RequirePermission>
+        ),
       },
       {
         path: ROUTES.PROFILE,
@@ -136,55 +158,107 @@ export const routes = [
         children: [
           {
             path: ROUTES.STAFF_DIRECTORY,
-            element: <StaffDirectory />,
+            element: (
+              <RequirePermission path={ROUTES.STAFF_DIRECTORY}>
+                <StaffDirectory />
+              </RequirePermission>
+            ),
           },
           {
             path: ROUTES.STAFF_POSTINGS,
-            element: <StaffPostings />,
+            element: (
+              <RequirePermission path={ROUTES.STAFF_POSTINGS}>
+                <StaffPostings />
+              </RequirePermission>
+            ),
           },
           {
             path: ROUTES.STAFF_ADD,
-            element: <CreateStaffFormPage />,
+            element: (
+              <RequirePermission path={ROUTES.STAFF_ADD}>
+                <CreateStaffFormPage />
+              </RequirePermission>
+            ),
           },
           {
             path: ROUTES.STAFF_EDIT,
-            element: <EditStaffFormPage />,
+            element: (
+              <RequirePermission path={ROUTES.STAFF_EDIT}>
+                <EditStaffFormPage />
+              </RequirePermission>
+            ),
           },
           {
             path: ROUTES.STAFF_VIEW,
-            element: <StaffViewPage />,
+            element: (
+              <RequirePermission path={ROUTES.STAFF_VIEW}>
+                <StaffViewPage />
+              </RequirePermission>
+            ),
           },
           {
             path: ROUTES.CAREER_HISTORY_VIEW,
-            element: <CareerHistoryView />,
+            element: (
+              <RequirePermission path={ROUTES.CAREER_HISTORY_VIEW}>
+                <CareerHistoryView />
+              </RequirePermission>
+            ),
           },
           {
             path: ROUTES.CAREER_HISTORY_CREATE,
-            element: <CareerHistoryCreate />,
+            element: (
+              <RequirePermission path={ROUTES.CAREER_HISTORY_CREATE}>
+                <CareerHistoryCreate />
+              </RequirePermission>
+            ),
           },
           {
             path: ROUTES.ADMIN_USERS_DIRECTORY,
-            element: <AdminUsers />,
+            element: (
+              <RequirePermission path={ROUTES.ADMIN_USERS_DIRECTORY}>
+                <AdminUsers />
+              </RequirePermission>
+            ),
           },
           {
             path: ROUTES.APPROVALS,
-            element: <Approvals />,
+            element: (
+              <RequirePermission path={ROUTES.APPROVALS}>
+                <Approvals />
+              </RequirePermission>
+            ),
           },
           {
             path: ROUTES.STATISTICS,
-            element: <Statistics />,
+            element: (
+              <RequirePermission path={ROUTES.STATISTICS}>
+                <Suspense
+                  fallback={
+                    <div className="mx-auto max-w-7xl p-4">
+                      <StatisticsPageSkeleton />
+                    </div>
+                  }
+                >
+                  <Statistics />
+                </Suspense>
+              </RequirePermission>
+            ),
           },
           {
             path: ROUTES.STAFF_REPORTS,
             element: (
-              <PermissionRoute permission="report.view">
+              <RequirePermission path={ROUTES.STAFF_REPORTS}>
                 <StaffReports />
-              </PermissionRoute>
+              </RequirePermission>
             ),
           },
           {
             path: ROUTES.ROLES_PERMISSIONS,
-            element: <RolesPermissions />,
+            element: (
+              <RequirePermission path={ROUTES.ROLES_PERMISSIONS}>
+                <RolesPermissions />
+              </RequirePermission>
+            ),
           },
         ],
       },

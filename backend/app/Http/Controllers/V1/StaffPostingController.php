@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\CompleteStaffPostingRequest;
 use App\Http\Requests\StoreStaffPostingRequest;
 use App\Http\Requests\UpdateStaffPostingRequest;
+use App\Models\ChangeRequest;
 use App\Models\Staff;
 use App\Models\StaffPosting;
 use App\Services\ChangeRequestService;
@@ -56,12 +58,16 @@ class StaffPostingController extends Controller
      */
     public function index(Request $request)
     {
-        // Skip authorization for staff users (they can only see their own records anyway)
-        if (! $this->isStaffUser()) {
+        $filters = $request->all();
+
+        // Staff accounts only ever see their own postings
+        if ($this->isStaffUser()) {
+            $filters['service_no'] = $this->getStaffServiceNo();
+        } else {
             $this->authorize('staff-posting.view');
         }
 
-        $postings = $this->staffPostingService->allWithRelationships($request->all());
+        $postings = $this->staffPostingService->listPage($filters);
 
         return $this->collectionResponse($postings);
     }
@@ -141,7 +147,7 @@ class StaffPostingController extends Controller
 
             return $this->successResponse($changeRequest, 'Staff posting creation request submitted for approval.', 201);
         } catch (\Exception $e) {
-            return $this->errorResponse($e->getMessage());
+            return $this->exceptionResponse($e, 'We could not process this posting request. Please try again.');
         }
     }
 
@@ -188,47 +194,74 @@ class StaffPostingController extends Controller
 
             return $this->successResponse($changeRequest, 'Staff posting update submitted for approval');
         } catch (\Exception $e) {
-            return $this->errorResponse($e->getMessage());
+            return $this->exceptionResponse($e, 'We could not process this posting request. Please try again.');
         }
     }
 
     /**
      * Mark a posting as completed.
      */
-    public function complete(Request $request, int $id)
+    public function complete(CompleteStaffPostingRequest $request, int $id)
     {
         $this->authorize('staff-posting.edit');
 
         try {
-            $request->validate([
-                'end_date' => ['nullable', 'date'],
-                'remarks' => ['nullable', 'string'],
-            ]);
-
             $posting = StaffPosting::findOrFail($id);
 
             $updatedPosting = $this->staffPostingService->completePosting(
                 $posting,
-                $request->end_date ?? now(),
-                $request->remarks
+                $request->validated('end_date') ?: now()->toDateString(),
+                $request->validated('remarks')
             );
 
             return $this->successResponse($updatedPosting, 'Posting marked as completed successfully');
         } catch (\Exception $e) {
-            return $this->errorResponse($e->getMessage());
+            return $this->exceptionResponse($e, 'We could not process this posting request. Please try again.');
         }
     }
 
     /**
-     * Remove the specified staff posting.
+     * Submit a staff posting deletion for approval. The posting is only deleted when the request is approved.
      */
-    public function destroy(int $id)
+    public function destroy(Request $request, int $id)
     {
         $this->authorize('staff-posting.delete');
 
-        $this->staffPostingService->delete($id);
+        try {
+            $posting = StaffPosting::findOrFail($id);
 
-        return $this->successResponse(null, 'Staff posting deleted successfully');
+            $pending = ChangeRequest::query()
+                ->where('model_type', StaffPosting::class)
+                ->where('model_id', $posting->id)
+                ->where('type', 'DELETE')
+                ->where('status', 'PENDING')
+                ->exists();
+
+            if ($pending) {
+                return $this->errorResponse('A deletion request for this posting is already pending approval.', 422);
+            }
+
+            $changeRequest = $this->changeRequestService->submit(
+                StaffPosting::class,
+                'DELETE',
+                [
+                    'service_no' => $posting->service_no,
+                    'station_name' => $posting->station_name,
+                    'station_location' => $posting->station_location,
+                    'posting_category' => $posting->posting_category,
+                    'status' => $posting->status,
+                    'start_date' => $posting->start_date?->toDateString(),
+                    'end_date' => $posting->end_date?->toDateString(),
+                ],
+                $request->user(),
+                $posting->service_no,
+                $posting->id
+            );
+
+            return $this->successResponse($changeRequest, 'Staff posting deletion submitted for approval', 202);
+        } catch (\Exception $e) {
+            return $this->exceptionResponse($e, 'We could not process this posting request. Please try again.');
+        }
     }
 
     // /**

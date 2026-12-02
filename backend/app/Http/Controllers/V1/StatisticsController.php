@@ -3,11 +3,14 @@
 namespace App\Http\Controllers\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\StatisticsFilterRequest;
 use App\Services\StatisticsService;
 use App\Traits\ApiResponseTrait;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
+/**
+ * Every action accepts the filters listed in StatisticsFilterRequest.
+ */
 class StatisticsController extends Controller
 {
     use ApiResponseTrait;
@@ -15,203 +18,114 @@ class StatisticsController extends Controller
     public function __construct(protected StatisticsService $statisticsService) {}
 
     /**
-     * Get all statistics with optional filters.
-     *
-     * Query params: state_of_origin, posting_state_id (legacy: assigned_state), sex, present_rank, initial_rank, level, department, status, directorate_id, staff_status_id, work_distribution_id, training_institute_id, prison, lga, zone_id, zone, age_range, year_from, year_to, marital_status
+     * All statistics, or only one tab's with ?section=overview|demographics|locations|ranks|eligibility|documents.
      */
-    public function index(Request $request): JsonResponse
+    public function index(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $request->only([
-            'state_of_origin',
-            'posting_state_id',
-            'assigned_state',
-            'sex',
-            'present_rank',
-            'initial_rank',
-            'level',
-            'department',
-            'status',
-            'directorate_id',
-            'staff_status_id',
-            'work_distribution_id',
-            'training_institute_id',
-            'prison',
-            'lga',
-            'zone_id',
-            'zone',
-            'age_range',
-            'year_from',
-            'year_to',
-            'marital_status',
-        ]);
+        $section = $request->validated('section');
 
-        $stats = $this->statisticsService->getAll(array_filter($filters));
-
-        return $this->successResponse($stats);
+        return $this->successResponse($section
+            ? $this->statisticsService->getSection($section, $request->filters())
+            : $this->statisticsService->getAll($request->filters()));
     }
 
-    public function gender(Request $request): JsonResponse
+    public function gender(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getGenderStats($filters));
+        return $this->successResponse($this->statisticsService->getGenderStats($request->filters()));
     }
 
-    public function maritalStatus(Request $request): JsonResponse
+    public function maritalStatus(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getMaritalStatusStats($filters));
+        return $this->successResponse($this->statisticsService->getMaritalStatusStats($request->filters()));
     }
 
-    public function stateOfOrigin(Request $request): JsonResponse
+    public function stateOfOrigin(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getStateOfOriginStats($filters));
+        return $this->successResponse($this->statisticsService->getStateOfOriginStats($request->filters()));
     }
 
-    public function postingState(Request $request): JsonResponse
+    public function postingState(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getPostingStateStats($filters));
+        return $this->successResponse($this->statisticsService->getPostingStateStats($request->filters()));
     }
 
-    public function zone(Request $request): JsonResponse
+    public function postingCategory(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getZoneStats($filters));
+        return $this->successResponse($this->statisticsService->getPostingCategoryStats($request->filters()));
     }
 
-    public function rank(Request $request): JsonResponse
+    public function zone(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getRankStats($filters));
+        return $this->successResponse($this->statisticsService->getZoneStats($request->filters()));
     }
 
-    public function initialRank(Request $request): JsonResponse
+    public function rank(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getInitialRankStats($filters));
+        return $this->successResponse($this->statisticsService->getRankStats($request->filters()));
     }
 
-    public function level(Request $request): JsonResponse
+    public function initialRank(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getLevelStats($filters));
+        return $this->successResponse($this->statisticsService->getInitialRankStats($request->filters()));
     }
 
-    public function department(Request $request): JsonResponse
+    public function level(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getDepartmentStats($filters));
+        return $this->successResponse($this->statisticsService->getLevelStats($request->filters()));
     }
 
-    public function staffStatus(Request $request): JsonResponse
+    public function department(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getStaffStatusStats($filters));
+        return $this->successResponse($this->statisticsService->getDepartmentStats($request->filters()));
     }
 
-    public function educationType(Request $request): JsonResponse
+    public function staffStatus(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getEducationTypeStats($filters));
+        return $this->successResponse($this->statisticsService->getStaffStatusStats($request->filters()));
     }
 
-    public function appointmentTrends(Request $request): JsonResponse
+    public function educationType(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getAppointmentTrends($filters));
+        return $this->successResponse($this->statisticsService->getEducationTypeStats($request->filters()));
     }
 
-    public function ageGroups(Request $request): JsonResponse
+    public function appointmentTrends(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getAgeGroupsStats($filters));
+        return $this->successResponse($this->statisticsService->getAppointmentTrends($request->filters()));
     }
 
-    public function prison(Request $request): JsonResponse
+    public function ageGroups(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getPrisonStats($filters));
+        return $this->successResponse($this->statisticsService->getAgeGroupsStats($request->filters()));
     }
 
-    public function lga(Request $request): JsonResponse
+    public function prison(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getLgaStats($filters));
+        return $this->successResponse($this->statisticsService->getPrisonStats($request->filters()));
     }
 
-    public function documentVerification(Request $request): JsonResponse
+    public function lga(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $request->only(['verification_status', 'document_type']);
-
-        return $this->successResponse($this->statisticsService->getDocumentVerificationStats(array_filter($filters)));
+        return $this->successResponse($this->statisticsService->getLgaStats($request->filters()));
     }
 
-    public function documentExpiry(Request $request): JsonResponse
+    public function documentVerification(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $request->only(['verification_status', 'document_type']);
-
-        return $this->successResponse($this->statisticsService->getDocumentExpiryStats(array_filter($filters)));
+        return $this->successResponse($this->statisticsService->getDocumentVerificationStats($request->filters()));
     }
 
-    public function retirementEligibility(Request $request): JsonResponse
+    public function documentExpiry(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getRetirementEligibilityStats($filters));
+        return $this->successResponse($this->statisticsService->getDocumentExpiryStats($request->filters()));
     }
 
-    public function promotionEligibility(Request $request): JsonResponse
+    public function retirementEligibility(StatisticsFilterRequest $request): JsonResponse
     {
-        $filters = $this->extractFilters($request);
-
-        return $this->successResponse($this->statisticsService->getPromotionEligibilityStats($filters));
+        return $this->successResponse($this->statisticsService->getRetirementEligibilityStats($request->filters()));
     }
 
-    /**
-     * Extract common filters from request.
-     *
-     * @return array<string, mixed>
-     */
-    private function extractFilters(Request $request): array
+    public function promotionEligibility(StatisticsFilterRequest $request): JsonResponse
     {
-        return array_filter($request->only([
-            'state_of_origin',
-            'posting_state_id',
-            'assigned_state',
-            'sex',
-            'present_rank',
-            'initial_rank',
-            'level',
-            'department',
-            'status',
-            'directorate_id',
-            'staff_status_id',
-            'work_distribution_id',
-            'training_institute_id',
-            'prison',
-            'lga',
-            'zone_id',
-            'zone',
-            'age_range',
-            'year_from',
-            'year_to',
-            'marital_status',
-        ]));
+        return $this->successResponse($this->statisticsService->getPromotionEligibilityStats($request->filters()));
     }
 }

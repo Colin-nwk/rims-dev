@@ -39,16 +39,24 @@ class PostingResolver
 
     public const FIELDS = ['posting_category', 'zone_id', 'posting_state_id', 'prison', 'training_institute_id'];
 
-    public const HEADQUARTERS_STATE_NAME = 'National Headquarters';
+    /**
+     * Legacy id of the "National Headquarters" pseudo-state in old data sources.
+     */
+    public const LEGACY_HEADQUARTERS_STATE_ID = 38;
+
+    public const HEADQUARTERS_LABEL = 'National Headquarters';
 
     public static function hasPostingFields(array $data): bool
     {
         return (bool) array_intersect(self::FIELDS, array_keys($data));
     }
 
-    public static function headquartersStateId(): ?int
+    /**
+     * Whether a free-text command/state name refers to National Headquarters.
+     */
+    public static function isHeadquartersName(?string $name): bool
     {
-        return State::where('state', self::HEADQUARTERS_STATE_NAME)->value('id');
+        return $name !== null && preg_match('/\b(headquarters?|hq|nhq)\b/i', $name) === 1;
     }
 
     /**
@@ -77,8 +85,7 @@ class PostingResolver
 
         switch ($category) {
             case self::HEADQUARTERS:
-                $out['posting_state_id'] = self::headquartersStateId();
-                $out['zone_id'] = $out['posting_state_id'] ? State::whereKey($out['posting_state_id'])->value('zone_id') : null;
+                // Headquarters is national: it belongs to no state and no zone.
                 break;
 
             case self::ZONE:
@@ -178,7 +185,7 @@ class PostingResolver
             : null;
 
         return match ($normalized['posting_category'] ?? null) {
-            self::HEADQUARTERS => self::HEADQUARTERS_STATE_NAME,
+            self::HEADQUARTERS => self::HEADQUARTERS_LABEL,
             self::ZONE => ($zone = $normalized['zone_id'] ? Zone::whereKey($normalized['zone_id'])->value('zone') : null)
                 ? 'Zone '.$zone
                 : null,
@@ -225,7 +232,7 @@ class PostingResolver
         }
         $prisonStateId = Prison::whereKey($data['prison'])->value('state_id');
         if ($prisonStateId && (int) $prisonStateId !== (int) $data['posting_state_id']) {
-            $validator->errors()->add('prison', 'The selected custodial centre is not in the selected state.');
+            $validator->errors()->add('prison', 'The selected custodial center is not in the selected state.');
         }
     }
 

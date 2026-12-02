@@ -208,25 +208,9 @@ function BasicInfoTabView({ staff, genericData }: StaffViewTabProps) {
             <InfoField label="IPPIS Number" value={staff.ippis} />
             <InfoField label="File Number" value={staff.file_no} />
           </div>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <InfoField label="Department" value={staff.department} />
             <InfoField label="Duty / Role" value={staff.duty} />
-          </div>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <InfoField
-              label="Work Distribution"
-              value={getWorkDistributionName(
-                staff.work_distribution_id,
-                genericData?.work_distributions,
-              )}
-            />
-            <InfoField
-              label="Directorate"
-              value={getDirectorateName(
-                staff.directorate_id,
-                genericData?.directorates,
-              )}
-            />
             <InfoField
               label="Staff Status"
               value={getStaffStatusName(
@@ -283,6 +267,23 @@ function PostingOriginTabView({ staff, genericData }: StaffViewTabProps) {
         <InfoField
           label="Posting Date"
           value={formatDate(staff.command_post_date)}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <InfoField
+          label="Work Distribution"
+          value={getWorkDistributionName(
+            staff.work_distribution_id,
+            genericData?.work_distributions,
+          )}
+        />
+        <InfoField
+          label="Directorate"
+          value={getDirectorateName(
+            staff.directorate_id,
+            genericData?.directorates,
+          )}
         />
       </div>
 

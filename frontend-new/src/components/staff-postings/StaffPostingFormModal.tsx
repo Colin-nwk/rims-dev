@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import { ChevronLeft, Loader2, Search } from "lucide-react";
 import { toast } from "react-toastify";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
@@ -12,10 +12,11 @@ import {
   type UpdateStaffPostingDTO,
 } from "@/lib/api/staff-postings";
 import { type Staff, useStaffList } from "@/lib/api/staff";
-import { getFileUrl, useGenericData } from "@/lib/api";
-import {
-  PostingLocationFields,
-} from "@/components/staff/PostingLocationFields";
+import { useGenericData } from "@/lib/api";
+import { getPhotoThumbUrl } from "@/lib/api/apiClient";
+import { getErrorMessage, getFieldErrors } from "@/lib/api/errors";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { PostingLocationFields } from "@/components/staff/PostingLocationFields";
 import {
   POSTING_LOCATION_FIELDS,
   validatePostingLocation,
@@ -37,16 +38,41 @@ interface StaffPostingFormValues extends Record<string, unknown> {
   remarks: string;
 }
 
+/** Form fields that can show a server (422) error. */
+const FORM_FIELDS = [
+  "service_no",
+  "posting_category",
+  "zone_id",
+  "posting_state_id",
+  "prison",
+  "training_institute_id",
+  "start_date",
+  "end_date",
+  "status",
+  "reason",
+  "remarks",
+] as const;
+
+const REASON_MAX_LENGTH = 500;
+const DISCARD_MESSAGE = "You have unsaved changes. Discard them?";
+
+/**
+ * Mount this only while it is open, with a `key` per posting (e.g. the posting id
+ * or "new"), so its state is initialised fresh from props each time.
+ */
 interface StaffPostingFormModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Resolves on success (the parent closes the modal); rejects with the API error. */
   onSubmit: (
     data: CreateStaffPostingDTO | UpdateStaffPostingDTO,
     postingId?: number,
-  ) => void;
+  ) => Promise<unknown>;
   posting?: StaffPosting | null;
   isLoading?: boolean;
 }
+
+type FormErrors = Partial<Record<string, string>>;
 
 function formatDateForInput(value?: string | null): string {
   if (!value) return "";
@@ -83,11 +109,20 @@ function normalizeValues(
   };
 }
 
+function hasChanges(
+  values: StaffPostingFormValues,
+  initial: StaffPostingFormValues,
+): boolean {
+  return (Object.keys(initial) as (keyof StaffPostingFormValues)[]).some(
+    (key) => values[key] !== initial[key],
+  );
+}
+
 function getValidationErrors(
   values: StaffPostingFormValues,
   requireCategory: boolean,
-) {
-  const errors: Partial<Record<string, string>> = {
+): FormErrors {
+  const errors: FormErrors = {
     ...validatePostingLocation(values, "start_date", { requireCategory }),
   };
   if (!values.service_no.trim()) {
@@ -99,14 +134,49 @@ function getValidationErrors(
   if (!values.status) {
     errors.status = "Status is required";
   }
-  if (values.end_date && values.start_date) {
-    const start = new Date(values.start_date).getTime();
-    const end = new Date(values.end_date).getTime();
-    if (end < start) {
-      errors.end_date = "End date cannot be before start date";
-    }
+  // Both are YYYY-MM-DD, so string order is date order
+  if (values.end_date && values.start_date && values.end_date < values.start_date) {
+    errors.end_date = "End date cannot be before start date";
+  }
+  if (values.reason.trim().length > REASON_MAX_LENGTH) {
+    errors.reason = `Reason must not exceed ${REASON_MAX_LENGTH} characters`;
   }
   return errors;
+}
+
+/** Server validation errors, limited to the fields this form shows. */
+function getServerFormErrors(error: unknown): FormErrors {
+  const fieldErrors = getFieldErrors(error);
+  const result: FormErrors = {};
+  for (const field of FORM_FIELDS) {
+    if (fieldErrors[field]) result[field] = fieldErrors[field];
+  }
+  return result;
+}
+
+function locationPayload(values: StaffPostingFormValues) {
+  const numberOrUndefined = (v: number | "") => (v === "" ? undefined : v);
+  return {
+    posting_category: values.posting_category || undefined,
+    zone_id: numberOrUndefined(values.zone_id),
+    posting_state_id: numberOrUndefined(values.posting_state_id),
+    prison: numberOrUndefined(values.prison),
+    training_institute_id: numberOrUndefined(values.training_institute_id),
+  };
+}
+
+function buildCreatePayload(
+  values: StaffPostingFormValues,
+): CreateStaffPostingDTO {
+  return {
+    service_no: values.service_no.trim(),
+    ...locationPayload(values),
+    start_date: values.start_date,
+    end_date: values.end_date || undefined,
+    status: values.status,
+    reason: values.reason.trim() || undefined,
+    remarks: values.remarks.trim() || undefined,
+  };
 }
 
 export function StaffPostingFormModal({
@@ -122,81 +192,87 @@ export function StaffPostingFormModal({
   );
   const [selectedStaff, setSelectedStaff] = useState<Staff | null>(null);
   const [staffSearch, setStaffSearch] = useState("");
-  const [formValues, setFormValues] = useState<StaffPostingFormValues>(() =>
-    buildInitialValues(posting, null),
+  // Values the form started from (the posting, or the selected staff member)
+  const [initialValues, setInitialValues] = useState<StaffPostingFormValues>(
+    () => buildInitialValues(posting, null),
   );
-  const [errors, setErrors] = useState<Partial<Record<string, string>>>({});
+  const [formValues, setFormValues] =
+    useState<StaffPostingFormValues>(initialValues);
+  const [errors, setErrors] = useState<FormErrors>({});
   const { data: genericData, isLoading: isLoadingGeneric } = useGenericData();
   const requireCategory = !isEditing || Boolean(posting?.posting_category);
-  const [resetKey, setResetKey] = useState<string | null>(null);
 
-  const currentResetKey = useMemo(() => {
-    if (!isOpen) return null;
-    return `${posting?.id ?? "new"}-${isEditing ? "edit" : "create"}`;
-  }, [isOpen, posting?.id, isEditing]);
-
-  if (currentResetKey && currentResetKey !== resetKey) {
-    setResetKey(currentResetKey);
-    setStage(isEditing ? "form" : "search");
-    setSelectedStaff(null);
-    setStaffSearch("");
-    setFormValues(buildInitialValues(posting, null));
-    setErrors({});
-  }
-
-  const { data: staffData, isLoading: isSearchingStaff } = useStaffList(
-    { page: 1, per_page: 10, search: staffSearch },
+  const debouncedSearch = useDebouncedValue(staffSearch.trim(), 300);
+  const {
+    data: staffData,
+    isLoading: isSearchingStaff,
+    isError: isStaffSearchError,
+  } = useStaffList(
+    { page: 1, per_page: 10, search: debouncedSearch },
     {},
-    { enabled: !isEditing && stage === "search" && staffSearch.length >= 2 },
+    {
+      enabled: !isEditing && stage === "search" && debouncedSearch.length >= 2,
+    },
   );
   const staffResults = staffData?.data ?? [];
+  const isWaitingForDebounce =
+    staffSearch.trim() !== debouncedSearch && staffSearch.trim().length >= 2;
+
+  const isDirty = stage === "form" && hasChanges(formValues, initialValues);
+
+  function handleClose() {
+    if (isLoading) return;
+    if (isDirty && !window.confirm(DISCARD_MESSAGE)) return;
+    onClose();
+  }
 
   function handleFieldChange<T extends keyof StaffPostingFormValues>(
     key: T,
     value: StaffPostingFormValues[T],
   ) {
     setFormValues((prev) => ({ ...prev, [key]: value }));
+    if (errors[key as string]) {
+      setErrors((prev) => ({ ...prev, [key]: undefined }));
+    }
   }
 
   function handleStaffSelect(staff: Staff) {
+    const values = buildInitialValues(null, staff);
     setSelectedStaff(staff);
     setStage("form");
-    setFormValues(buildInitialValues(null, staff));
+    setInitialValues(values);
+    setFormValues(values);
     setErrors({});
   }
 
   function handleBackToSearch() {
+    if (isDirty && !window.confirm(DISCARD_MESSAGE)) return;
     setSelectedStaff(null);
     setStage("search");
   }
 
-  function locationPayload(values: StaffPostingFormValues) {
-    const numberOrUndefined = (v: number | "") => (v === "" ? undefined : v);
-    return {
-      posting_category: values.posting_category || undefined,
-      zone_id: numberOrUndefined(values.zone_id),
-      posting_state_id: numberOrUndefined(values.posting_state_id),
-      prison: numberOrUndefined(values.prison),
-      training_institute_id: numberOrUndefined(values.training_institute_id),
-    };
+  async function submitPayload(
+    payload: CreateStaffPostingDTO | UpdateStaffPostingDTO,
+    postingId?: number,
+  ) {
+    try {
+      await onSubmit(payload, postingId);
+    } catch (error) {
+      setErrors(getServerFormErrors(error));
+      toast.error(
+        getErrorMessage(
+          error,
+          postingId
+            ? "Failed to submit posting update"
+            : "Failed to submit posting",
+        ),
+      );
+    }
   }
 
-  function buildCreatePayload(
-    values: StaffPostingFormValues,
-  ): CreateStaffPostingDTO {
-    return {
-      service_no: values.service_no.trim(),
-      ...locationPayload(values),
-      start_date: values.start_date,
-      end_date: values.end_date || undefined,
-      status: values.status,
-      reason: values.reason.trim() || undefined,
-      remarks: values.remarks.trim() || undefined,
-    };
-  }
-
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isLoading) return;
     const validationErrors = getValidationErrors(formValues, requireCategory);
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
@@ -210,14 +286,12 @@ export function StaffPostingFormModal({
         setStage("search");
         return;
       }
-      onSubmit(buildCreatePayload(formValues));
+      await submitPayload(buildCreatePayload(formValues));
       return;
     }
 
     const normalizedValues = normalizeValues(formValues);
-    const normalizedInitial = normalizeValues(
-      buildInitialValues(posting, null),
-    );
+    const normalizedInitial = normalizeValues(initialValues);
     const changedFields = getChangedFields(
       normalizedValues,
       normalizedInitial,
@@ -237,7 +311,11 @@ export function StaffPostingFormModal({
         start_date: normalizedValues.start_date,
       });
     }
-    onSubmit(changedFields as UpdateStaffPostingDTO, posting?.id);
+    // The server checks end_date against start_date, so send both.
+    if ("end_date" in changedFields && normalizedValues.start_date) {
+      changedFields.start_date = normalizedValues.start_date;
+    }
+    await submitPayload(changedFields as UpdateStaffPostingDTO, posting?.id);
   }
 
   const staffSelection = selectedStaff || posting?.staff;
@@ -245,7 +323,7 @@ export function StaffPostingFormModal({
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleClose}
       title={
         stage === "search" && !isEditing
           ? "Select Staff Member"
@@ -279,19 +357,24 @@ export function StaffPostingFormModal({
           </div>
 
           <div className="max-h-96 overflow-y-auto">
-            {isSearchingStaff ? (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="w-6 h-6 text-ncos-green-600 animate-spin" />
-              </div>
-            ) : staffSearch.length < 2 ? (
+            {staffSearch.trim().length < 2 ? (
               <div className="text-center py-12 text-slate-500">
                 <Search className="w-12 h-12 mx-auto mb-3 text-slate-300" />
                 <p>Enter at least 2 characters to search</p>
+              </div>
+            ) : isSearchingStaff || isWaitingForDebounce ? (
+              <div className="flex items-center justify-center py-12">
+                <Loader2 className="w-6 h-6 text-ncos-green-600 animate-spin" />
+              </div>
+            ) : isStaffSearchError ? (
+              <div role="alert" className="text-center py-12 text-red-600">
+                <p>Couldn't search staff. Try again.</p>
               </div>
             ) : staffResults.length > 0 ? (
               <div className="space-y-2">
                 {staffResults.map((staff) => (
                   <button
+                    type="button"
                     key={staff.service_no}
                     onClick={() => handleStaffSelect(staff)}
                     className="w-full p-4 border border-slate-200 rounded-lg hover:border-ncos-green-500 hover:bg-ncos-green-50 transition-colors text-left"
@@ -299,8 +382,14 @@ export function StaffPostingFormModal({
                     <div className="flex items-center gap-3">
                       {staff.photo ? (
                         <img
-                          src={getFileUrl(staff.photo)}
+                          src={getPhotoThumbUrl(
+                            staff.photo,
+                            staff.updated_at,
+                            64,
+                          )}
                           alt={`${staff.surname} ${staff.first_name}`}
+                          loading="lazy"
+                          decoding="async"
                           className="w-12 h-12 rounded-full object-cover border-2 border-slate-200"
                           onError={(event) => {
                             event.currentTarget.style.display = "none";
@@ -343,11 +432,12 @@ export function StaffPostingFormModal({
           </div>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           {!isEditing && selectedStaff ? (
             <button
               type="button"
               onClick={handleBackToSearch}
+              disabled={isLoading}
               className="flex items-center gap-2 text-sm text-slate-600 hover:text-ncos-green-600 transition-colors"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -361,8 +451,14 @@ export function StaffPostingFormModal({
                 {staffSelection.photo ? (
                   <>
                     <img
-                      src={getFileUrl(staffSelection.photo)}
+                      src={getPhotoThumbUrl(
+                        staffSelection.photo,
+                        staffSelection.updated_at,
+                        64,
+                      )}
                       alt={`${staffSelection.surname} ${staffSelection.first_name}`}
+                      loading="lazy"
+                      decoding="async"
                       className="w-12 h-12 rounded-full object-cover border-2 border-slate-200"
                       onError={(event) => {
                         event.currentTarget.style.display = "none";
@@ -416,9 +512,12 @@ export function StaffPostingFormModal({
             </p>
             <PostingLocationFields
               values={formValues}
-              setFieldValue={(field, value) =>
-                setFormValues((prev) => ({ ...prev, [field]: value }))
-              }
+              setFieldValue={(field, value) => {
+                setFormValues((prev) => ({ ...prev, [field]: value }));
+                if (errors[field]) {
+                  setErrors((prev) => ({ ...prev, [field]: undefined }));
+                }
+              }}
               errors={errors}
               genericData={genericData}
               disabled={isLoadingGeneric}
@@ -431,6 +530,7 @@ export function StaffPostingFormModal({
             label="End Date"
             type="date"
             value={formValues.end_date}
+            min={formValues.start_date || undefined}
             onChange={(event) =>
               handleFieldChange("end_date", event.target.value)
             }
@@ -438,10 +538,14 @@ export function StaffPostingFormModal({
           />
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+            <label
+              htmlFor="posting-status"
+              className="block text-sm font-medium text-slate-700 mb-1.5"
+            >
               Status
             </label>
             <select
+              id="posting-status"
               value={formValues.status}
               onChange={(event) =>
                 handleFieldChange(
@@ -467,35 +571,70 @@ export function StaffPostingFormModal({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+            <label
+              htmlFor="posting-reason"
+              className="block text-sm font-medium text-slate-700 mb-1.5"
+            >
               Reason
             </label>
             <textarea
+              id="posting-reason"
               value={formValues.reason}
+              maxLength={REASON_MAX_LENGTH}
               onChange={(event) =>
                 handleFieldChange("reason", event.target.value)
               }
-              className="w-full min-h-20 px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors text-sm"
+              className={`w-full min-h-20 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors text-sm ${
+                errors.reason ? "border-red-500" : "border-slate-300"
+              }`}
               placeholder="Optional"
             />
+            <div className="mt-1 flex items-start justify-between gap-2">
+              {errors.reason ? (
+                <p className="text-xs font-medium text-red-600">
+                  {errors.reason}
+                </p>
+              ) : (
+                <span />
+              )}
+              <span className="text-xs text-slate-400">
+                {formValues.reason.length}/{REASON_MAX_LENGTH}
+              </span>
+            </div>
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+            <label
+              htmlFor="posting-remarks"
+              className="block text-sm font-medium text-slate-700 mb-1.5"
+            >
               Remarks
             </label>
             <textarea
+              id="posting-remarks"
               value={formValues.remarks}
               onChange={(event) =>
                 handleFieldChange("remarks", event.target.value)
               }
-              className="w-full min-h-24 px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors text-sm"
+              className={`w-full min-h-24 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors text-sm ${
+                errors.remarks ? "border-red-500" : "border-slate-300"
+              }`}
               placeholder="Optional"
             />
+            {errors.remarks ? (
+              <p className="mt-1 text-xs font-medium text-red-600">
+                {errors.remarks}
+              </p>
+            ) : null}
           </div>
 
           <ModalFooter>
-            <Button variant="outline" onClick={onClose} disabled={isLoading}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleClose}
+              disabled={isLoading}
+            >
               Cancel
             </Button>
             <Button type="submit" isLoading={isLoading} disabled={isLoading}>

@@ -17,7 +17,7 @@ class LookupReferenceSeederTest extends TestCase
     {
         $this->seed(WorkDistributionSeeder::class);
 
-        $this->assertDatabaseCount('work_distributions', 7);
+        $this->assertDatabaseCount('work_distributions', 18);
         $this->assertDatabaseHas('work_distributions', [
             'name' => 'General duty',
             'status' => 1,
@@ -28,7 +28,7 @@ class LookupReferenceSeederTest extends TestCase
     {
         $this->seed(TrainingInstituteSeeder::class);
 
-        $this->assertDatabaseCount('training_institutes', 12);
+        $this->assertDatabaseCount('training_institutes', 13);
         $this->assertDatabaseHas('training_institutes', [
             'name' => 'Correctional training college Enugu',
             'status' => 1,
@@ -50,7 +50,7 @@ class LookupReferenceSeederTest extends TestCase
     {
         $this->seed(StatusSeeder::class);
 
-        $this->assertDatabaseCount('statuses', 10);
+        $this->assertDatabaseCount('statuses', 11);
         $this->assertDatabaseHas('statuses', [
             'name' => 'Compulsory retirement',
             'status' => 1,

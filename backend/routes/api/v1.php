@@ -4,6 +4,7 @@ use App\Http\Controllers\V1\AuthController;
 use App\Http\Controllers\V1\ChangeRequestController;
 use App\Http\Controllers\V1\ComplaintController;
 use App\Http\Controllers\V1\DashboardController;
+use App\Http\Controllers\V1\FileController;
 use App\Http\Controllers\V1\GenericController;
 use App\Http\Controllers\V1\PermissionController;
 use App\Http\Controllers\V1\RoleController;
@@ -52,19 +53,17 @@ Route::prefix('user')->group(function () {
 Route::get('{model}', [GenericController::class, 'index'])->where('model', 'zones|states|prisons|degree_types|rankings|levels|marital_statuses|statuses|work_distributions|training_institutes|directorates');
 Route::get('{model}/{id}', [GenericController::class, 'show'])->where('model', 'zones|states|prisons|degree_types|rankings|levels|marital_statuses|statuses|work_distributions|training_institutes|directorates');
 
-Route::get('generic-data', [GenericController::class, 'getGenericData']);
+Route::get('generic-data', [GenericController::class, 'getGenericData'])->middleware('cache.headers:private;max_age=600;etag');
 
 // Staff ID Card - Public access (for QR code scanning)
-Route::get('staff/id-card/{serviceNo}', [StaffController::class, 'idCard']);
+Route::get('staff/id-card/{serviceNo}', [StaffController::class, 'idCard'])->middleware('throttle:60,1');
 
 // Staff Photo - Public access (serves photos with CORS headers for ID card generation)
 Route::get('staff/photo/{path}', [StaffController::class, 'servePhoto'])->where('path', '.*');
 
-// Uploaded files (certificates, documents) - served via the public disk (local or R2)
-Route::get('files/{path}', [StaffController::class, 'serveFile'])->where('path', '.*');
-
-// Staff Education Certificate Viewer - Public access (for viewing certificates)
-Route::get('staff-education/{staffEducation}/certificate', [\App\Http\Controllers\V1\StaffEducationController::class, 'viewCertificate']);
+// Uploaded files (documents, certificates). Private files need a signed link from
+// GET file-links (below); the link works without the API token for a few minutes.
+Route::get('files/{path}', [FileController::class, 'show'])->where('path', '.*')->name('files.show');
 
 // Public Complaint Submission (validates staff via service_no + ippis)
 Route::post('complaints/public', [ComplaintController::class, 'storePublic'])->middleware('throttle:auth');
@@ -73,7 +72,8 @@ Route::post('complaints/public', [ComplaintController::class, 'storePublic'])->m
 // PROTECTED ROUTES (Sanctum Auth)
 // ==============================================================================
 
-Route::middleware(['auth:sanctum', EnsureAuthenticatedAccountIsActive::class])->group(function () {
+// throttle:api is one bucket per signed-in account, so users never share a limit with each other.
+Route::middleware(['auth:sanctum', EnsureAuthenticatedAccountIsActive::class, 'throttle:api'])->group(function () {
 
     // --- Authentication & Profile ---
     Route::post('logout', [AuthController::class, 'logout']);
@@ -86,23 +86,32 @@ Route::middleware(['auth:sanctum', EnsureAuthenticatedAccountIsActive::class])->
     // Legacy Staff Profile Endpoint (kept for compatibility)
     Route::prefix('staff')->group(function () {
         Route::get('user', fn (Request $request) => $request->user());
-        Route::post('change-password', [StaffAuthController::class, 'changePassword']);
+        Route::post('change-password', [StaffAuthController::class, 'changePassword'])->middleware('throttle:sensitive');
     });
+
+    // Current account + fresh roles/permissions (works for admin users and staff)
+    Route::get('auth/session', [AuthController::class, 'session']);
+
+    // Short-lived signed link for a private uploaded file the user may see
+    Route::get('file-links', [FileController::class, 'sign']);
 
     // User Profile Endpoint
     Route::prefix('user')->group(function () {
         Route::get('me', fn (Request $request) => $request->user());
+        Route::post('change-password', [UserAuthController::class, 'changePassword'])->middleware('throttle:sensitive');
     });
 
     // --- Dashboard ---
     Route::get('dashboard', [DashboardController::class, 'index']);
 
     // --- Statistics ---
-    Route::prefix('statistics')->group(function () {
+    // Statistics are aggregates of staff data, so they need the same view access as the staff list.
+    Route::prefix('statistics')->middleware('can:staff.view')->group(function () {
         Route::get('/', [StatisticsController::class, 'index']);
         Route::get('gender', [StatisticsController::class, 'gender']);
         Route::get('marital-status', [StatisticsController::class, 'maritalStatus']);
         Route::get('state-of-origin', [StatisticsController::class, 'stateOfOrigin']);
+        Route::get('posting-category', [StatisticsController::class, 'postingCategory']);
         Route::get('posting-state', [StatisticsController::class, 'postingState']);
         Route::get('assigned-state', [StatisticsController::class, 'postingState']);
         Route::get('zone', [StatisticsController::class, 'zone']);
@@ -125,21 +134,22 @@ Route::middleware(['auth:sanctum', EnsureAuthenticatedAccountIsActive::class])->
     // --- Staff Management ---
     Route::get('staff-report-options', [StaffReportController::class, 'options']);
     Route::post('staff-reports/query', [StaffReportController::class, 'query']);
-    Route::post('staff-reports/export', [StaffReportController::class, 'export']);
+    Route::post('staff-reports/export', [StaffReportController::class, 'export'])->middleware('throttle:sensitive');
     Route::get('staff-reports/{staff}', [StaffReportController::class, 'show']);
-    Route::get('staff/export', [StaffController::class, 'export']);
+    Route::get('staff/export', [StaffController::class, 'export'])->middleware('throttle:sensitive');
+    Route::get('staff/{staff}/id-card', [StaffController::class, 'printableIdCard']);
     Route::apiResource('staff', StaffController::class);
     // Staff Role Management
     Route::post('staff/{staff}/roles', [StaffController::class, 'assignRole']);
     Route::delete('staff/{staff}/roles/{role}', [StaffController::class, 'removeRole']);
     // Staff Password Reset (Admin)
-    Route::post('staff/{staff}/reset-password', [StaffController::class, 'resetPassword']);
+    Route::post('staff/{staff}/reset-password', [StaffController::class, 'resetPassword'])->middleware('throttle:sensitive');
 
     // --- Staff Education Management ---
     Route::apiResource('staff-education', StaffEducationController::class);
 
     // --- Staff Document Management ---
-    Route::post('staff-documents/bulk', [StaffDocumentController::class, 'bulkStore']);
+    Route::post('staff-documents/bulk', [StaffDocumentController::class, 'bulkStore'])->middleware('throttle:sensitive');
     Route::apiResource('staff-documents', StaffDocumentController::class);
     Route::post('staff-documents/{staffDocument}/verify', [StaffDocumentController::class, 'verify']);
     Route::post('staff-documents/{staffDocument}/reject', [StaffDocumentController::class, 'reject']);
@@ -174,13 +184,20 @@ Route::middleware(['auth:sanctum', EnsureAuthenticatedAccountIsActive::class])->
 
     // --- Change Request Management ---
     Route::get('change-requests', [ChangeRequestController::class, 'index']);
+    Route::post('change-requests/bulk-approve', [ChangeRequestController::class, 'bulkApprove'])->name('change-requests.bulk-approve');
+    Route::post('change-requests/bulk-reject', [ChangeRequestController::class, 'bulkReject'])->name('change-requests.bulk-reject');
+    Route::get('change-requests/{id}', [ChangeRequestController::class, 'show'])->whereNumber('id');
     Route::post('change-requests/{id}/approve', [ChangeRequestController::class, 'approve']);
     Route::post('change-requests/{id}/reject', [ChangeRequestController::class, 'reject']);
 
     // --- Complaint / Ticketing System ---
+    // Fixed paths come before the resource routes so "unread-count" is not read as a ticket id.
+    Route::get('complaints/unread-count', [ComplaintController::class, 'unreadCount']);
     Route::apiResource('complaints', ComplaintController::class)->except(['update']);
     Route::patch('complaints/{complaint}/status', [ComplaintController::class, 'updateStatus']);
+    Route::get('complaints/{complaint}/messages', [ComplaintController::class, 'messagesSince']);
     Route::post('complaints/{complaint}/messages', [ComplaintController::class, 'addMessage']);
+    Route::post('complaints/{complaint}/read', [ComplaintController::class, 'markRead']);
 
     // --- Generic Resources (Write) ---
     Route::post('{model}', [GenericController::class, 'store'])->where('model', 'zones|states|prisons|degree_types|rankings|levels|marital_statuses|statuses|work_distributions|training_institutes|directorates');

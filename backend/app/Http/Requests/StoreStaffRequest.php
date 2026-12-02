@@ -81,7 +81,7 @@ class StoreStaffRequest extends FormRequest
             'details.spouse_phone' => 'nullable|string',
             'details.number_of_children' => 'nullable|integer',
             'details.bank_name' => 'nullable|string',
-            'details.account_number' => 'nullable|string',
+            'details.account_number' => 'nullable|digits:10',
             'details.account_name' => 'nullable|string',
 
             // Education
@@ -103,5 +103,15 @@ class StoreStaffRequest extends FormRequest
     public function withValidator(Validator $validator): void
     {
         $validator->after(fn (Validator $v) => PostingResolver::validateCustodialState($v, $this->all()));
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'details.account_number.digits' => 'Account number must be exactly 10 digits (NUBAN).',
+        ];
     }
 }

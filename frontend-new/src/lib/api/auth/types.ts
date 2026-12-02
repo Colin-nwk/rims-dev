@@ -93,6 +93,13 @@ export interface LoginResponse {
   permissions: string[];
 }
 
+// Response of GET /auth/session (current user, roles and permissions)
+export interface SessionResponse {
+  user: User;
+  roles: string[];
+  permissions: string[];
+}
+
 // Confirm service number request payload (Step 1)
 export interface ConfirmServiceNumberRequest {
   service_no: string;

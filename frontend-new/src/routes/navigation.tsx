@@ -1,7 +1,8 @@
 import { useAuth } from "@/hooks/useAuthContext";
 import { isStaffUser } from "@/lib/api/auth/types";
 import { useChangeRequests } from "@/lib/api/change-requests";
-import { useDashboardStats } from "@/lib/api/dashboard";
+import { useHelpDeskUnread } from "@/lib/api/complaints";
+import { PERMISSIONS } from "@/lib/permissions";
 import { NavItem } from "@/types";
 import {
   ChartArea,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import { useMemo } from "react";
 import { ROUTES } from "./constants";
+import { permissionsForRoute } from "./permissions";
 
 export const mainNavItems: NavItem[] = [
   {
@@ -30,28 +32,33 @@ export const mainNavItems: NavItem[] = [
     name: "Staff Directory",
     icon: <Users className="w-5 h-5" />,
     path: ROUTES.STAFF_DIRECTORY,
+    requiredPermission: permissionsForRoute(ROUTES.STAFF_DIRECTORY),
     adminOnly: true,
   },
   {
     name: "Staff Postings",
     icon: <MapPin className="w-5 h-5" />,
     path: ROUTES.STAFF_POSTINGS,
+    requiredPermission: permissionsForRoute(ROUTES.STAFF_POSTINGS),
     adminOnly: true,
   },
   {
     name: "Personnel Documents",
     icon: <FolderOpenDot className="w-5 h-5" />,
     path: ROUTES.PERSONNEL_DOCUMENTS,
+    requiredPermission: permissionsForRoute(ROUTES.PERSONNEL_DOCUMENTS),
   },
   {
     name: "Qualifications",
     icon: <FolderOpen className="w-5 h-5" />,
     path: ROUTES.QUALIFICATIONS,
+    requiredPermission: permissionsForRoute(ROUTES.QUALIFICATIONS),
   },
   {
     name: "Approvals",
     icon: <CheckSquare className="w-5 h-5" />,
     path: ROUTES.APPROVALS,
+    requiredPermission: permissionsForRoute(ROUTES.APPROVALS),
     adminOnly: true,
   },
   {
@@ -64,19 +71,21 @@ export const mainNavItems: NavItem[] = [
     name: "Statistics",
     icon: <ChartArea className="w-5 h-5" />,
     path: ROUTES.STATISTICS,
+    requiredPermission: permissionsForRoute(ROUTES.STATISTICS),
     adminOnly: true,
   },
   {
     name: "Staff Reports",
     icon: <FileBarChart className="w-5 h-5" />,
     path: ROUTES.STAFF_REPORTS,
+    requiredPermission: permissionsForRoute(ROUTES.STAFF_REPORTS),
     adminOnly: true,
-    requiredPermission: "report.view",
   },
   {
     name: "Help Desk",
     icon: <HelpCircle className="w-5 h-5" />,
     path: ROUTES.HELP_DESK,
+    requiredPermission: permissionsForRoute(ROUTES.HELP_DESK),
   },
 ];
 
@@ -85,12 +94,14 @@ export const othersNavItems: NavItem[] = [
     name: "Admin Users Directory",
     icon: <UserCog className="w-5 h-5" />,
     path: ROUTES.ADMIN_USERS_DIRECTORY,
+    requiredPermission: permissionsForRoute(ROUTES.ADMIN_USERS_DIRECTORY),
     adminOnly: true,
   },
   {
     name: "Roles & Permissions",
     icon: <Shield className="w-5 h-5" />,
     path: ROUTES.ROLES_PERMISSIONS,
+    requiredPermission: permissionsForRoute(ROUTES.ROLES_PERMISSIONS),
     adminOnly: true,
   },
   {
@@ -104,26 +115,42 @@ export const othersNavItems: NavItem[] = [
  * Hook that returns main navigation items with dynamic badge counts
  * - Admin users see total pending count on "Approvals"
  * - Staff users see their own pending count on "Change Requests"
+ * - Everyone sees how many Help Desk tickets have messages they haven't read yet
  */
 export function useMainNavItems(): NavItem[] {
-  const { user } = useAuth();
+  const { user, hasAnyPermission } = useAuth();
   const isStaff = user && isStaffUser(user);
   const staffServiceNo = isStaff ? user.service_no : undefined;
+  const canSeeApprovals =
+    !!user &&
+    !isStaff &&
+    hasAnyPermission([
+      PERMISSIONS.CHANGE_REQUEST_VIEW,
+      PERMISSIONS.CHANGE_REQUEST_VIEW_ALL,
+    ]);
 
-  // Admin: fetch dashboard stats for total pending count
-  const { data: stats } = useDashboardStats({
-    refetchInterval: 60000, // 60 seconds
-  });
+  // Admin: pending count from the same scoped list the Approvals page uses (one slim row + counts),
+  // not the full dashboard. Staff never request admin figures.
+  const { data: adminRequests } = useChangeRequests(
+    { per_page: 1, summary: true, with_counts: true },
+    { status: "PENDING" },
+    { enabled: canSeeApprovals, refetchInterval: 60000 }, // 60 seconds
+  );
 
   // Staff: fetch their own pending change requests
+  // Only the total is used, so ask for one slim row
   const { data: staffRequests } = useChangeRequests(
-    { per_page: 100 },
+    { per_page: 1, summary: true },
     { status: "PENDING", service_no: staffServiceNo },
     { enabled: !!staffServiceNo, refetchInterval: 60000 }, // 60 seconds
   );
 
+  // Tickets with replies the user hasn't seen (refreshes itself every 20 seconds)
+  const { data: helpDeskUnread } = useHelpDeskUnread({ enabled: !!user });
+  const helpDeskUnreadCount = helpDeskUnread ?? 0;
+
   // Admin sees total pending count
-  const adminPendingCount = stats?.data?.change_requests?.pending ?? 0;
+  const adminPendingCount = adminRequests?.status_counts?.PENDING ?? 0;
 
   // Staff sees only their own pending count
   const staffPendingCount = staffRequests?.total ?? 0;
@@ -138,9 +165,13 @@ export function useMainNavItems(): NavItem[] {
       if (item.name === "Change Requests" && staffPendingCount > 0) {
         return { ...item, badge: staffPendingCount };
       }
+      // Add badge to Help Desk with the number of tickets that have unread messages
+      if (item.name === "Help Desk" && helpDeskUnreadCount > 0) {
+        return { ...item, badge: helpDeskUnreadCount };
+      }
       return item;
     });
-  }, [adminPendingCount, staffPendingCount]);
+  }, [adminPendingCount, staffPendingCount, helpDeskUnreadCount]);
 }
 
 /**

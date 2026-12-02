@@ -14,9 +14,15 @@ use App\Models\WorkDistribution;
 use App\Models\Zone;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\ValidationException;
 
 class StaffReportService
 {
+    public const PDF_ROW_LIMIT = 5000;
+
+    private const OPTIONS_CACHE_SECONDS = 600;
+
     private const MISSING_FIELD_OPTIONS = [
         'email' => 'Work email',
         'phone_number' => 'Phone number',
@@ -26,9 +32,7 @@ class StaffReportService
         'department' => 'Department',
         'directorate' => 'Directorate',
         'work_distribution' => 'Work distribution',
-        'training_institute' => 'Training institute',
-        'zone' => 'Zone',
-        'custodial_centre' => 'Custodial centre',
+        'posting' => 'Current posting',
         'staff_status' => 'Staff status',
         'last_login' => 'Last login',
         'blood_group' => 'Blood group',
@@ -97,14 +101,20 @@ class StaffReportService
         $this->applyListFilter($query, $filters, 'training_institute_ids', 'staff.training_institute_id');
         $this->applyListFilter($query, $filters, 'rank_ids', 'staff.present_rank');
         $this->applyListFilter($query, $filters, 'levels', 'staff.level');
-        if (($filters['zone_ids'] ?? []) !== []) {
-            $zoneIds = $filters['zone_ids'];
-            $query->where(function (Builder $zones) use ($zoneIds): void {
-                $zones->whereIn('staff.zone_id', $zoneIds)
-                    ->orWhereHas('postingState', fn (Builder $state) => $state->whereIn('zone_id', $zoneIds))
-                    ->orWhereHas('prisonRelation.state', fn (Builder $state) => $state->whereIn('zone_id', $zoneIds));
+        if (($filters['posting_categories'] ?? []) !== []) {
+            $categories = $filters['posting_categories'];
+            $query->where(function (Builder $posting) use ($categories): void {
+                $named = array_values(array_diff($categories, ['none']));
+                if ($named !== []) {
+                    $posting->whereIn('staff.posting_category', $named);
+                }
+                if (in_array('none', $categories, true)) {
+                    $posting->orWhereNull('staff.posting_category');
+                }
             });
         }
+        // staff.zone_id is derived from the posting (zone, state and custodial postings).
+        $this->applyListFilter($query, $filters, 'zone_ids', 'staff.zone_id');
         $this->applyListFilter($query, $filters, 'state_ids', 'staff.posting_state_id');
         $this->applyListFilter($query, $filters, 'prison_ids', 'staff.prison');
         $this->applyListFilter($query, $filters, 'departments', 'staff.department');
@@ -156,13 +166,15 @@ class StaffReportService
             'activePosting',
         ]));
 
-        return array_merge($this->row($staff), [
-            'identity' => array_merge($this->row($staff)['identity'], [
+        $row = $this->row($staff);
+
+        return array_merge($row, [
+            'identity' => array_merge($row['identity'], [
                 'date_of_birth' => $staff->dob?->format('Y-m-d'),
                 'state_of_origin' => $staff->state_of_origin,
                 'lga' => $staff->lga,
             ]),
-            'employment' => array_merge($this->row($staff)['employment'], [
+            'employment' => array_merge($row['employment'], [
                 'initial_rank' => $staff->initialRank?->title,
                 'step' => $staff->step,
                 'duty' => $staff->duty,
@@ -190,8 +202,23 @@ class StaffReportService
         return $this->scopeResolver->apply(Staff::query()->whereKey($staff->getKey()), $scope)->exists();
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * Filter choices for the actor's scope. The distinct scans cover the whole
+     * population, so they are cached briefly per scope.
+     *
+     * @return array<string, mixed>
+     */
     public function options(array $scope, StaffReportColumnRegistry $columns): array
+    {
+        $cacheKey = 'staff-report-options:'.md5(json_encode([
+            $scope['global'], $scope['prison_ids'], $scope['state_ids'], $scope['zone_ids'],
+        ]));
+
+        return Cache::remember($cacheKey, self::OPTIONS_CACHE_SECONDS, fn (): array => $this->buildOptions($scope, $columns));
+    }
+
+    /** @return array<string, mixed> */
+    private function buildOptions(array $scope, StaffReportColumnRegistry $columns): array
     {
         $population = $this->scopeResolver->apply(Staff::query(), $scope);
         $ids = fn (string $column) => (clone $population)->whereNotNull($column)->distinct()->pluck($column);
@@ -215,14 +242,14 @@ class StaffReportService
             'sex' => $ids('sex')->sort()->values()->map(fn ($value) => ['id' => $value, 'name' => $value])->all(),
             'departments' => $ids('department')->sort()->values()->map(fn ($value) => ['id' => $value, 'name' => $value])->all(),
             'levels' => $ids('level')->sort()->values()->map(fn ($value) => ['id' => (int) $value, 'name' => (string) $value])->all(),
-            'staff_statuses' => Status::query()->orderBy('name')->get(['id', 'name']),
-            'directorates' => Directorate::query()->orderBy('name')->get(['id', 'name']),
-            'work_distributions' => WorkDistribution::query()->orderBy('name')->get(['id', 'name']),
-            'training_institutes' => TrainingInstitute::query()->orderBy('name')->get(['id', 'name']),
-            'rankings' => Ranking::query()->whereIn('id', $ids('present_rank'))->orderBy('title')->get(['id', 'title as name']),
-            'zones' => Zone::query()->orderBy('zone')->get(['id', 'zone as name']),
-            'states' => State::query()->whereIn('id', $ids('posting_state_id'))->orderBy('state')->get(['id', 'state as name', 'zone_id']),
-            'prisons' => Prison::query()->whereIn('id', $ids('prison'))->orderBy('prison_name')->get(['id', 'prison_name as name', 'state_id']),
+            'staff_statuses' => Status::query()->orderBy('name')->get(['id', 'name'])->toArray(),
+            'directorates' => Directorate::query()->orderBy('name')->get(['id', 'name'])->toArray(),
+            'work_distributions' => WorkDistribution::query()->orderBy('name')->get(['id', 'name'])->toArray(),
+            'training_institutes' => TrainingInstitute::query()->orderBy('name')->get(['id', 'name'])->toArray(),
+            'rankings' => Ranking::query()->whereIn('id', $ids('present_rank'))->orderBy('title')->get(['id', 'title as name'])->toArray(),
+            'zones' => Zone::query()->orderBy('zone')->get(['id', 'zone as name'])->toArray(),
+            'states' => State::query()->whereIn('id', $ids('posting_state_id'))->orderBy('state')->get(['id', 'state as name', 'zone_id'])->toArray(),
+            'prisons' => Prison::query()->whereIn('id', $ids('prison'))->orderBy('prison_name')->get(['id', 'prison_name as name', 'state_id'])->toArray(),
             'blood_groups' => $detailValues('blood_group'),
             'genotypes' => $detailValues('genotype'),
             'marital_statuses' => $detailValues('marital_status'),
@@ -234,7 +261,29 @@ class StaffReportService
                 ['id' => 'image', 'name' => 'Image'],
                 ['id' => 'document', 'name' => 'Document'],
             ],
+            'pdf_row_limit' => $this->pdfRowLimit(),
         ];
+    }
+
+    /**
+     * PDF pages are assembled in memory, so very large populations must use the
+     * streamed Word/Document formats instead.
+     */
+    public function pdfRowLimit(): int
+    {
+        return (int) config('security.staff_report_pdf_row_limit', self::PDF_ROW_LIMIT);
+    }
+
+    public function ensurePdfFits(StaffReportCriteria $criteria, array $scope): void
+    {
+        if ($this->filteredQuery($criteria, $scope)->count() > $this->pdfRowLimit()) {
+            throw ValidationException::withMessages([
+                'format' => [sprintf(
+                    'PDF export is limited to %s staff. Narrow the filters or choose Word or Document.',
+                    number_format($this->pdfRowLimit()),
+                )],
+            ]);
+        }
     }
 
     public function exportRows(StaffReportCriteria $criteria, array $scope): \Generator
@@ -247,18 +296,44 @@ class StaffReportService
         }
     }
 
+    /**
+     * Every card and completeness count in one pass over the filtered population.
+     * CASE WHEN keeps the sums portable between MySQL and SQLite.
+     *
+     * @return array<string, int>
+     */
+    private function summaryCounts(Builder $query): array
+    {
+        $missing = fn (string $column): string => "SUM(CASE WHEN {$column} IS NULL OR {$column} = '' THEN 1 ELSE 0 END)";
+
+        $row = (clone $query)->reorder()->toBase()->selectRaw(implode(', ', [
+            'COUNT(*) as total_staff',
+            'SUM(CASE WHEN staff.status = 1 THEN 1 ELSE 0 END) as active_staff',
+            'SUM(CASE WHEN staff.status = 1 THEN 0 ELSE 1 END) as inactive_staff',
+            'SUM(CASE WHEN staff.is_verified = 1 THEN 1 ELSE 0 END) as verified_staff',
+            'SUM(CASE WHEN staff.last_login IS NULL THEN 1 ELSE 0 END) as never_logged_in',
+            $missing('staff.email').' as missing_email',
+            $missing('staff.photo').' as missing_photo',
+            'SUM(CASE WHEN staff.dob IS NULL THEN 1 ELSE 0 END) as missing_date_of_birth',
+            'SUM(CASE WHEN staff.present_rank IS NULL THEN 1 ELSE 0 END) as missing_rank',
+            'SUM(CASE WHEN staff.posting_category IS NULL THEN 1 ELSE 0 END) as missing_location',
+        ]))->first();
+
+        return collect((array) $row)->map(fn ($value): int => (int) $value)->all();
+    }
+
     /** @return array<string, mixed> */
     private function summary(Builder $query): array
     {
-        $total = (clone $query)->count();
+        $counts = $this->summaryCounts($query);
 
         return [
-            'total_staff' => $total,
-            'active_staff' => (clone $query)->where('staff.status', 1)->count(),
-            'inactive_staff' => (clone $query)->where('staff.status', '!=', 1)->count(),
-            'verified_staff' => (clone $query)->where('staff.is_verified', true)->count(),
+            'total_staff' => $counts['total_staff'],
+            'active_staff' => $counts['active_staff'],
+            'inactive_staff' => $counts['inactive_staff'],
+            'verified_staff' => $counts['verified_staff'],
             'with_roles' => (clone $query)->whereHas('roles')->count(),
-            'never_logged_in' => (clone $query)->whereNull('staff.last_login')->count(),
+            'never_logged_in' => $counts['never_logged_in'],
             'by_status' => $this->grouped($query, 'status', fn ($value) => match ((int) $value) {
                 1 => 'Active', 2 => 'Suspended', default => 'Inactive'
             }),
@@ -268,13 +343,20 @@ class StaffReportService
             'by_staff_status' => $this->groupedLookup($query, 'staff_status_id', Status::class, 'name'),
             'by_rank' => $this->groupedLookup($query, 'present_rank', Ranking::class, 'title'),
             'by_directorate' => $this->groupedLookup($query, 'directorate_id', Directorate::class, 'name'),
-            'by_state' => $this->groupedLookup($query, 'posting_state_id', State::class, 'state'),
+            'by_posting_category' => $this->grouped($query, 'posting_category', fn ($value) => match ($value) {
+                'headquarters' => 'National Headquarters',
+                'zone' => 'Zonal Command',
+                'state' => 'State Command',
+                'custodial_center' => 'Custodial Center',
+                'special_institute' => 'Special Institute',
+                default => 'Not Posted',
+            }),
             'data_completeness' => [
-                'missing_email' => (clone $query)->where(fn (Builder $q) => $q->whereNull('staff.email')->orWhere('staff.email', ''))->count(),
-                'missing_photo' => (clone $query)->where(fn (Builder $q) => $q->whereNull('staff.photo')->orWhere('staff.photo', ''))->count(),
-                'missing_date_of_birth' => (clone $query)->whereNull('staff.dob')->count(),
-                'missing_rank' => (clone $query)->whereNull('staff.present_rank')->count(),
-                'missing_location' => (clone $query)->whereNull('staff.posting_state_id')->count(),
+                'missing_email' => $counts['missing_email'],
+                'missing_photo' => $counts['missing_photo'],
+                'missing_date_of_birth' => $counts['missing_date_of_birth'],
+                'missing_rank' => $counts['missing_rank'],
+                'missing_location' => $counts['missing_location'],
             ],
         ];
     }
@@ -389,9 +471,7 @@ class StaffReportService
             'department' => 'staff.department',
             'directorate' => 'staff.directorate_id',
             'work_distribution' => 'staff.work_distribution_id',
-            'training_institute' => 'staff.training_institute_id',
-            'zone' => 'staff.zone_id',
-            'custodial_centre' => 'staff.prison',
+            'posting' => 'staff.posting_category',
             'staff_status' => 'staff.staff_status_id',
             'last_login' => 'staff.last_login',
         ];

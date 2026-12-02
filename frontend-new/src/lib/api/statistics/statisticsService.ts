@@ -1,8 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { apiClient } from "../apiClient";
+import { getErrorStatus } from "../errors";
 import type { ApiResponse } from "../types";
 import type {
   AllStatistics,
+  StatisticsSection,
+  StatisticsSections,
   StatItem,
   AppointmentTrends,
   StatisticsFilters,
@@ -36,6 +39,22 @@ class StatisticsService {
   async getAll(filters: StatisticsFilters = {}): Promise<AllStatistics> {
     const response = await apiClient.get<ApiResponse<AllStatistics>>(
       `${this.baseUrl}${this.buildQueryString(filters)}`,
+    );
+    return response.data.data;
+  }
+
+  /**
+   * Get the statistics for one tab of the Statistics page
+   */
+  async getSection<S extends StatisticsSection>(
+    section: S,
+    filters: StatisticsFilters = {},
+    signal?: AbortSignal,
+  ): Promise<StatisticsSections[S]> {
+    const query = this.buildQueryString({ ...filters, section } as StatisticsFilters);
+    const response = await apiClient.get<ApiResponse<StatisticsSections[S]>>(
+      `${this.baseUrl}${query}`,
+      { signal },
     );
     return response.data.data;
   }
@@ -221,6 +240,8 @@ export const statisticsService = new StatisticsService();
  */
 export const statisticsQueryKeys = {
   all: ["statistics"] as const,
+  section: (section: StatisticsSection, filters: StatisticsFilters) =>
+    [...statisticsQueryKeys.all, "section", section, filters] as const,
   allStats: (filters: StatisticsFilters) =>
     [...statisticsQueryKeys.all, "all", filters] as const,
   gender: (filters: StatisticsFilters) =>
@@ -262,6 +283,33 @@ export const statisticsQueryKeys = {
 /**
  * React Query Hooks
  */
+
+/** Don't retry client errors (no permission, invalid filters): they won't change. */
+const retryUnlessClientError = (failureCount: number, error: unknown) => {
+  const status = getErrorStatus(error);
+  if (status !== undefined && status >= 400 && status < 500) return false;
+  return failureCount < 2;
+};
+
+/**
+ * One tab of the Statistics page. Keeps showing the last result while new
+ * filters load, and cancels the old request when the filters change.
+ */
+export const useStatisticsSection = <S extends StatisticsSection>(
+  section: S,
+  filters: StatisticsFilters = {},
+  enabled: boolean = true,
+) => {
+  return useQuery({
+    queryKey: statisticsQueryKeys.section(section, filters),
+    queryFn: ({ signal }) =>
+      statisticsService.getSection(section, filters, signal),
+    staleTime: 1000 * 60 * 2,
+    placeholderData: keepPreviousData,
+    retry: retryUnlessClientError,
+    enabled,
+  });
+};
 
 // Hook to fetch all statistics
 export const useAllStatistics = (

@@ -160,6 +160,18 @@ class StaffService extends BaseService
             ->paginate($filters['per_page'] ?? 15);
     }
 
+    /**
+     * Paginated list for the staff directory and staff pickers.
+     * Loads only what list rows show: ranks (for the rank name attributes) and roles
+     * (for the Manage Roles dialog). Full records load on the staff view page.
+     */
+    public function directoryPage(array $filters = [])
+    {
+        return Staff::with(['roles', 'presentRank', 'initialRank'])
+            ->filter($filters)
+            ->paginate($filters['per_page'] ?? 15);
+    }
+
     public function allWithRelationships(array $filters = [])
     {
         return Staff::with([
@@ -194,6 +206,8 @@ class StaffService extends BaseService
             return $this->create($data);
         } elseif ($request->type === 'UPDATE' || $request->type === 'SENSITIVE') {
             return $this->update($request->model_id, $data);
+        } elseif ($request->type === 'DELETE') {
+            return $this->delete($request->model_id);
         }
 
         throw new Exception('Invalid request type: '.$request->type);

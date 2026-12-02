@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests;
 
+use App\Models\StaffPosting;
 use App\Services\PostingResolver;
+use App\Support\DateOrder;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 
@@ -54,6 +56,13 @@ class UpdateStaffPostingRequest extends FormRequest
      */
     public function withValidator(Validator $validator): void
     {
-        $validator->after(fn (Validator $v) => PostingResolver::validateCustodialState($v, $this->all()));
+        $validator->after(function (Validator $v): void {
+            PostingResolver::validateCustodialState($v, $this->all());
+
+            $posting = StaffPosting::find($this->route('staff_posting'));
+            if ($posting) {
+                DateOrder::check($v, $this->all(), $posting->start_date, $posting->end_date);
+            }
+        });
     }
 }

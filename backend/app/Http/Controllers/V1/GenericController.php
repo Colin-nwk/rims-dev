@@ -6,10 +6,22 @@ use App\Http\Controllers\Controller;
 use App\Traits\ApiResponseTrait;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 class GenericController extends Controller
 {
     use ApiResponseTrait;
+
+    /**
+     * Cache key for the combined lookup lists served by getGenericData().
+     */
+    public const GENERIC_DATA_CACHE_KEY = 'generic-data';
+
+    /**
+     * Lookups change only through this controller (which clears the cache) or seeders;
+     * the expiry covers changes made by seeders and migrations.
+     */
+    private const GENERIC_DATA_CACHE_SECONDS = 3600;
 
     protected $modelClass;
 
@@ -67,6 +79,7 @@ class GenericController extends Controller
         $this->authorize('generic.create');
         $modelClass = $this->resolveModel($model);
         $item = $modelClass::create($request->all());
+        Cache::forget(self::GENERIC_DATA_CACHE_KEY);
 
         return $this->successResponse($item, 'Created successfully.', 201);
     }
@@ -77,6 +90,7 @@ class GenericController extends Controller
         $modelClass = $this->resolveModel($model);
         $item = $modelClass::findOrFail($id);
         $item->update($request->all());
+        Cache::forget(self::GENERIC_DATA_CACHE_KEY);
 
         return $this->successResponse($item, 'Updated successfully.');
     }
@@ -87,16 +101,29 @@ class GenericController extends Controller
         $modelClass = $this->resolveModel($model);
         $item = $modelClass::findOrFail($id);
         $item->delete();
+        Cache::forget(self::GENERIC_DATA_CACHE_KEY);
 
         return response()->noContent();
     }
 
     /**
-     * Get all filter options data in one call.
+     * Get all filter options data in one call (cached; see GENERIC_DATA_CACHE_KEY).
      */
     public function getGenericData(): JsonResponse
     {
-        return $this->successResponse([
+        return $this->successResponse(
+            Cache::remember(self::GENERIC_DATA_CACHE_KEY, self::GENERIC_DATA_CACHE_SECONDS, fn () => $this->buildGenericData())
+        );
+    }
+
+    /**
+     * Active lookup rows for every list, as plain arrays so they cache cleanly.
+     *
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    private function buildGenericData(): array
+    {
+        return array_map(fn ($rows) => $rows->toArray(), [
             'zones' => \App\Models\Zone::select('id', 'zone', 'status')
                 ->where('status', true)
                 ->orderBy('zone')

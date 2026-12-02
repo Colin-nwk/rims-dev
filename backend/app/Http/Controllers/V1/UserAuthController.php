@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ChangeOwnPasswordRequest;
 use App\Http\Requests\ForgotPasswordRequest;
 use App\Http\Requests\ResetPasswordRequest;
 use App\Models\User;
@@ -87,5 +88,22 @@ class UserAuthController extends Controller
         }
 
         return $this->errorResponse(__($status), 422);
+    }
+
+    /**
+     * Signed-in administrator changes their own password.
+     */
+    public function changePassword(ChangeOwnPasswordRequest $request): JsonResponse
+    {
+        $user = $request->user();
+
+        if (! $user instanceof User) {
+            return $this->errorResponse('Only administrator accounts can use this endpoint.', 403);
+        }
+
+        // The model's "hashed" cast hashes the new password
+        $user->update(['password' => $request->validated('password')]);
+
+        return $this->successResponse(null, 'Password changed successfully.');
     }
 }

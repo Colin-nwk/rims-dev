@@ -62,9 +62,14 @@ class StaffDocumentController extends Controller
             $filters['service_no'] = $this->getStaffServiceNo();
         }
 
-        $documents = $this->staffDocumentService->all($filters);
+        $payload = $this->staffDocumentService->listPage($filters)->toArray();
 
-        return $this->collectionResponse($documents);
+        // with_counts=1: tab counts for the same search and filters, in one grouped query
+        if ($request->boolean('with_counts')) {
+            $payload['status_counts'] = $this->staffDocumentService->statusCounts($filters);
+        }
+
+        return $this->collectionResponse($payload);
     }
 
     public function store(StoreStaffDocumentRequest $request): JsonResponse
@@ -73,6 +78,8 @@ class StaffDocumentController extends Controller
         if (! $this->isStaffUser()) {
             $this->authorize('staff-document.create');
         }
+
+        $storedPath = null;
 
         try {
             $data = $request->validated();
@@ -84,21 +91,17 @@ class StaffDocumentController extends Controller
                 $data['verification_status'] = 'pending';
             }
 
-            // Handle file upload
             if ($request->hasFile('file')) {
-                $file = $request->file('file');
-                $serviceNo = $data['service_no'];
-                $type = $data['document_type'];
-                $timestamp = now()->timestamp;
-                $filename = "{$serviceNo}_{$type}_{$timestamp}";
+                $stored = $this->storeUploadOrFail(
+                    $request->file('file'),
+                    'staff/documents',
+                    "{$data['service_no']}_{$data['document_type']}_".now()->timestamp
+                );
+                $storedPath = $stored['path'];
 
-                // Use the file upload trait which handles unique naming
-                $path = $this->uploadFile($file, 'staff/documents', 'public', $filename);
-
-                $data['file_path'] = $path;
-                $data['file_size'] = $path ? Storage::disk('public')->size($path) : $file->getSize();
-                $data['mime_type'] = $path ? Storage::disk('public')->mimeType($path) : $file->getMimeType();
-                // Remove file object from data array
+                $data['file_path'] = $stored['path'];
+                $data['file_size'] = $stored['size'];
+                $data['mime_type'] = $stored['mime_type'];
                 unset($data['file']);
             }
 
@@ -113,7 +116,9 @@ class StaffDocumentController extends Controller
 
             return $this->successResponse($changeRequest, 'Document submitted for approval.', 201);
         } catch (\Exception $e) {
-            return $this->errorResponse('Failed to submit document: '.$e->getMessage(), 500);
+            $this->discardStoredUpload($storedPath);
+
+            return $this->exceptionResponse($e, 'We could not submit this document. Please try again.');
         }
     }
 
@@ -138,6 +143,8 @@ class StaffDocumentController extends Controller
         $errors = [];
 
         foreach ($validated['documents'] as $index => $docData) {
+            $storedPath = null;
+
             try {
                 $docData['service_no'] = $serviceNo;
 
@@ -148,17 +155,16 @@ class StaffDocumentController extends Controller
 
                 // Handle file upload
                 if (isset($docData['file']) && $docData['file'] instanceof \Illuminate\Http\UploadedFile) {
-                    $file = $docData['file'];
-                    $type = $docData['document_type'];
-                    $timestamp = now()->timestamp;
-                    $uniqueId = uniqid(); // Add uniqueness for bulk uploads in same second
-                    $filename = "{$serviceNo}_{$type}_{$timestamp}_{$uniqueId}";
+                    $stored = $this->storeUploadOrFail(
+                        $docData['file'],
+                        'staff/documents',
+                        "{$serviceNo}_{$docData['document_type']}_".now()->timestamp
+                    );
+                    $storedPath = $stored['path'];
 
-                    $path = $this->uploadFile($file, 'staff/documents', 'public', $filename);
-
-                    $docData['file_path'] = $path;
-                    $docData['file_size'] = $path ? Storage::disk('public')->size($path) : $file->getSize();
-                    $docData['mime_type'] = $path ? Storage::disk('public')->mimeType($path) : $file->getMimeType();
+                    $docData['file_path'] = $stored['path'];
+                    $docData['file_size'] = $stored['size'];
+                    $docData['mime_type'] = $stored['mime_type'];
                     unset($docData['file']);
                 }
 
@@ -173,10 +179,14 @@ class StaffDocumentController extends Controller
 
                 $createdRequests[] = $changeRequest;
             } catch (\Exception $e) {
+                $this->discardStoredUpload($storedPath);
+                report($e);
                 $errors[] = [
                     'index' => $index,
                     'document_name' => $docData['document_name'] ?? 'Unknown',
-                    'error' => $e->getMessage(),
+                    'error' => get_class($e) === \Exception::class
+                        ? $e->getMessage()
+                        : 'This document could not be submitted. Please try again.',
                 ];
             }
         }
@@ -220,6 +230,8 @@ class StaffDocumentController extends Controller
             $this->authorize('staff-document.edit');
         }
 
+        $storedPath = null;
+
         try {
             $data = $request->validated();
 
@@ -234,17 +246,17 @@ class StaffDocumentController extends Controller
 
             // Handle file upload
             if ($request->hasFile('file')) {
-                $file = $request->file('file');
-                $serviceNo = $staffDocument->service_no;
                 $type = $data['document_type'] ?? $staffDocument->document_type;
-                $timestamp = now()->timestamp;
-                $filename = "{$serviceNo}_{$type}_{$timestamp}";
+                $stored = $this->storeUploadOrFail(
+                    $request->file('file'),
+                    'staff/documents',
+                    "{$staffDocument->service_no}_{$type}_".now()->timestamp
+                );
+                $storedPath = $stored['path'];
 
-                $path = $this->uploadFile($file, 'staff/documents', 'public', $filename);
-
-                $data['file_path'] = $path;
-                $data['file_size'] = $path ? Storage::disk('public')->size($path) : $file->getSize();
-                $data['mime_type'] = $path ? Storage::disk('public')->mimeType($path) : $file->getMimeType();
+                $data['file_path'] = $stored['path'];
+                $data['file_size'] = $stored['size'];
+                $data['mime_type'] = $stored['mime_type'];
                 unset($data['file']);
             }
 
@@ -260,7 +272,9 @@ class StaffDocumentController extends Controller
 
             return $this->successResponse($changeRequest, 'Document update submitted for approval.');
         } catch (\Exception $e) {
-            return $this->errorResponse('Failed to submit document update: '.$e->getMessage(), 500);
+            $this->discardStoredUpload($storedPath);
+
+            return $this->exceptionResponse($e, 'We could not submit this document update. Please try again.');
         }
     }
 
@@ -280,7 +294,7 @@ class StaffDocumentController extends Controller
 
             return $this->successResponse(null, 'Document deleted successfully');
         } catch (\Exception $e) {
-            return $this->errorResponse('Failed to delete document: '.$e->getMessage(), 500);
+            return $this->exceptionResponse($e, 'We could not delete this document. Please try again.');
         }
     }
 
@@ -296,7 +310,7 @@ class StaffDocumentController extends Controller
 
             return $this->successResponse($document, 'Document verified successfully');
         } catch (\Exception $e) {
-            return $this->errorResponse('Failed to verify document: '.$e->getMessage(), 500);
+            return $this->exceptionResponse($e, 'We could not verify this document. Please try again.');
         }
     }
 
@@ -314,7 +328,7 @@ class StaffDocumentController extends Controller
 
             return $this->successResponse($document, 'Document rejected successfully');
         } catch (\Exception $e) {
-            return $this->errorResponse('Failed to reject document: '.$e->getMessage(), 500);
+            return $this->exceptionResponse($e, 'We could not reject this document. Please try again.');
         }
     }
 
@@ -343,20 +357,15 @@ class StaffDocumentController extends Controller
             abort(401, 'Unauthenticated');
         }
 
-        try {
-            if (! Storage::disk('public')->exists($staffDocument->file_path)) {
-                abort(404, 'Document file not found');
-            }
-
-            $file = Storage::disk('public')->get($staffDocument->file_path);
-
-            return response($file, 200)
-                ->header('Content-Type', $staffDocument->mime_type)
-                ->header('Content-Disposition', 'inline; filename="'.$staffDocument->document_name.'"')
-                ->header('Cache-Control', 'private, max-age=0, must-revalidate'); // Private cache only
-        } catch (\Exception $e) {
-            abort(500, 'Failed to retrieve document');
+        if (! $staffDocument->file_path || ! Storage::disk('public')->exists($staffDocument->file_path)) {
+            abort(404, 'The document file could not be found. It may have been removed.');
         }
+
+        return Storage::disk('public')->response(
+            $staffDocument->file_path,
+            $this->downloadName($staffDocument),
+            ['Cache-Control' => 'private, max-age=0, must-revalidate', 'X-Content-Type-Options' => 'nosniff']
+        );
     }
 
     /**
@@ -379,14 +388,29 @@ class StaffDocumentController extends Controller
             abort(401, 'Unauthenticated');
         }
 
-        if (! Storage::disk('public')->exists($staffDocument->file_path)) {
-            abort(404, 'Document file not found');
+        if (! $staffDocument->file_path || ! Storage::disk('public')->exists($staffDocument->file_path)) {
+            abort(404, 'The document file could not be found. It may have been removed.');
         }
 
         // download() works for both local and remote (R2/S3) disks, unlike path()
         return Storage::disk('public')->download(
             $staffDocument->file_path,
-            $staffDocument->document_name
+            $this->downloadName($staffDocument)
         );
+    }
+
+    /**
+     * The document name with the stored file's extension (images are stored as .webp).
+     */
+    private function downloadName(StaffDocument $staffDocument): string
+    {
+        $name = trim((string) $staffDocument->document_name) ?: 'document';
+        $extension = strtolower(pathinfo((string) $staffDocument->file_path, PATHINFO_EXTENSION));
+
+        if ($extension === '' || str_ends_with(strtolower($name), '.'.$extension)) {
+            return $name;
+        }
+
+        return $name.'.'.$extension;
     }
 }

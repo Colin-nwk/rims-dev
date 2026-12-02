@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Staff;
 use App\Models\StaffPosting;
+use App\Support\ListPageSize;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Support\Facades\DB;
@@ -170,17 +171,62 @@ class StaffPostingService extends BaseService
                 } else {
                     $staff->update(['station' => $posting->station_name]);
                 }
-            } elseif ($staff && $wasActive && $staff->station === $posting->station_name) {
-                $anotherActive = StaffPosting::query()
-                    ->where('service_no', $posting->service_no)
-                    ->where('id', '!=', $posting->id)
-                    ->where('status', 'active')
-                    ->first();
-                $staff->update(['station' => $anotherActive?->station_name]);
+            } elseif ($wasActive) {
+                $this->afterActivePostingEnded($posting);
             }
 
             return $posting->fresh(['staff', 'creator']);
         });
+    }
+
+    /**
+     * An active posting was completed, terminated or deleted: the staff's current posting
+     * becomes the next active structured posting, or "not posted" when there is none.
+     * Legacy free-text postings keep their old behaviour of only syncing the station.
+     */
+    private function afterActivePostingEnded(StaffPosting $posting): void
+    {
+        $staff = Staff::query()->where('service_no', $posting->service_no)->first();
+        if (! $staff) {
+            return;
+        }
+
+        $others = StaffPosting::query()
+            ->where('service_no', $posting->service_no)
+            ->where('id', '!=', $posting->id)
+            ->where('status', 'active')
+            ->latest('id');
+
+        if (! $posting->posting_category) {
+            if ($staff->station === $posting->station_name) {
+                $staff->update(['station' => (clone $others)->value('station_name')]);
+            }
+
+            return;
+        }
+
+        $next = (clone $others)->whereNotNull('posting_category')->first();
+
+        if ($next) {
+            $this->syncStaff(
+                $staff,
+                $this->resolver->normalize([], $this->resolver->fromPosting($next)),
+                $next->start_date?->toDateString(),
+                $next->station_name
+            );
+
+            return;
+        }
+
+        $staff->forceFill([
+            'posting_category' => null,
+            'posting_state_id' => null,
+            'zone_id' => null,
+            'prison' => null,
+            'training_institute_id' => null,
+            'command_post_date' => null,
+            'station' => null,
+        ])->saveQuietly();
     }
 
     /**
@@ -210,16 +256,15 @@ class StaffPostingService extends BaseService
     {
         return DB::transaction(function () use ($id) {
             $posting = $this->find($id);
+            $wasActive = $posting->status === 'active';
 
-            // If deleting an active posting, clear the staff's station
-            if ($posting->status === 'active') {
-                $staff = Staff::where('service_no', $posting->service_no)->first();
-                if ($staff && $staff->station === $posting->station_name) {
-                    $staff->update(['station' => null]);
-                }
+            $deleted = $posting->delete();
+
+            if ($wasActive) {
+                $this->afterActivePostingEnded($posting);
             }
 
-            return $posting->delete();
+            return $deleted;
         });
     }
 
@@ -253,6 +298,21 @@ class StaffPostingService extends BaseService
     }
 
     /**
+     * Paginated list for the postings page: only the staff columns a row shows,
+     * with ranks loaded up front (no query per row), and a capped page size.
+     */
+    public function listPage(array $filters = [])
+    {
+        $page = StaffPosting::with(Staff::listRowRelation())
+            ->filter($filters)
+            ->paginate(ListPageSize::from($filters));
+
+        Staff::trimListRowAppends($page->getCollection());
+
+        return $page;
+    }
+
+    /**
      * Complete a posting.
      */
     public function completePosting(StaffPosting $posting, string $endDate, ?string $remarks = null)
@@ -267,22 +327,11 @@ class StaffPostingService extends BaseService
                 $data['remarks'] = $remarks;
             }
 
+            $wasActive = $posting->status === 'active';
             $posting->update($data);
 
-            // Clear staff's station if it matches this posting
-            $staff = Staff::where('service_no', $posting->service_no)->first();
-            if ($staff && $staff->station === $posting->station_name) {
-                // Find another active posting
-                $anotherActive = StaffPosting::where('service_no', $posting->service_no)
-                    ->where('id', '!=', $posting->id)
-                    ->where('status', 'active')
-                    ->first();
-
-                if ($anotherActive) {
-                    $staff->update(['station' => $anotherActive->station_name]);
-                } else {
-                    $staff->update(['station' => null]);
-                }
+            if ($wasActive) {
+                $this->afterActivePostingEnded($posting);
             }
 
             return $posting->fresh(['staff', 'creator']);
@@ -330,6 +379,8 @@ class StaffPostingService extends BaseService
             return $this->create($data);
         } elseif ($request->type === 'UPDATE' || $request->type === 'SENSITIVE') {
             return $this->update($request->model_id, $data);
+        } elseif ($request->type === 'DELETE') {
+            return $this->delete($request->model_id);
         }
 
         throw new Exception('Invalid request type: '.$request->type);

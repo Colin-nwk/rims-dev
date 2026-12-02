@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
   Bell,
@@ -12,6 +12,7 @@ import {
   GraduationCap,
   HelpCircle,
   Loader2,
+  RefreshCw,
   MapPin,
   MessageSquarePlus,
   Shield,
@@ -27,11 +28,13 @@ import {
   getUserInitials,
   isStaffUser,
 } from "@/lib/api/auth/types";
-import { getFileUrl } from "@/lib/api/apiClient";
+import { getPhotoThumbUrl } from "@/lib/api/apiClient";
 import { useChangeRequests } from "@/lib/api/change-requests";
-import { getStateName } from "@/lib/helpers/genericDataHelpers";
+import { getErrorMessage } from "@/lib/api/errors";
+import { useGenericData } from "@/lib/api/statistics";
 import {
   POSTING_CATEGORY_LABELS,
+  describePostingLocation,
 } from "@/lib/helpers/postingLocation";
 import {
   type CreateComplaintFormData,
@@ -39,7 +42,6 @@ import {
 } from "@/lib/api/complaints";
 
 import { NewComplaintModal } from "@/components/complaints";
-import { ApiError } from "@/lib/api";
 import { ROUTES } from "@/routes/constants";
 
 // Loading skeleton component
@@ -55,7 +57,6 @@ const DashboardSkeleton = () => (
 );
 
 const StaffDashboard = () => {
-  const navigate = useNavigate();
   const { user, isLoading: isAuthLoading } = useAuth();
 
   // Modal states
@@ -65,28 +66,25 @@ const StaffDashboard = () => {
   const staffUser = user && isStaffUser(user) ? user : null;
   const serviceNo = staffUser?.service_no;
 
-  // Fetch change requests for this staff member
-  const { data: changeRequestsData, isLoading: isLoadingChangeRequests } =
-    useChangeRequests(
-      { per_page: 100 },
-      { service_no: serviceNo || "" },
-      { enabled: !!serviceNo },
-    );
+  // Status counts only (one slim row + counts), the same query the
+  // My Change Requests page uses, so both pages share the cached result.
+  const changeRequestCounts = useChangeRequests(
+    { per_page: 1, summary: true, with_counts: true },
+    { service_no: serviceNo || "" },
+    { enabled: !!serviceNo },
+  );
+  const counts = changeRequestCounts.data?.status_counts;
+
+  // Lookups (cached app-wide) turn posting ids into names
+  const { data: genericData } = useGenericData();
 
   // Mutations for quick actions
   const createComplaint = useCreateComplaint();
 
-  // Calculate change request stats
-  const changeRequests = changeRequestsData?.data || [];
-  const pendingRequests = changeRequests.filter(
-    (r) => r.status === "PENDING",
-  ).length;
-  const approvedRequests = changeRequests.filter(
-    (r) => r.status === "APPROVED",
-  ).length;
-  const rejectedRequests = changeRequests.filter(
-    (r) => r.status === "REJECTED",
-  ).length;
+  const pendingRequests = counts?.PENDING ?? 0;
+  const approvedRequests = counts?.APPROVED ?? 0;
+  const rejectedRequests = counts?.REJECTED ?? 0;
+  const totalRequests = counts?.all ?? 0;
 
   // Handle complaint submission
   const handleComplaintSubmit = async (data: CreateComplaintFormData) => {
@@ -95,8 +93,8 @@ const StaffDashboard = () => {
       toast.success("Complaint submitted successfully!");
       setIsComplaintModalOpen(false);
     } catch (error) {
-      const apiError = error as ApiError;
-      toast.error(apiError?.message || "Failed to submit complaint");
+      // The modal also puts field errors on the matching inputs
+      toast.error(getErrorMessage(error, "Your complaint could not be submitted."));
       throw error;
     }
   };
@@ -139,12 +137,23 @@ const StaffDashboard = () => {
 
   const displayName = getDisplayName(staffUser);
   const initials = getUserInitials(staffUser);
-  const photoUrl = staffUser.photo ? getFileUrl(staffUser.photo, staffUser.updated_at) : null;
+  // A small thumbnail is enough for the 96px avatar
+  const photoUrl = staffUser.photo
+    ? getPhotoThumbUrl(staffUser.photo, staffUser.updated_at, 256)
+    : null;
   const retirementInfo = staffUser.retirement_time_remaining;
   const postedToLabel = staffUser.posting_category
     ? POSTING_CATEGORY_LABELS[staffUser.posting_category]
     : null;
-  const postingStateName = getStateName(staffUser.posting_state_id);
+  const postingLocation =
+    describePostingLocation(staffUser, genericData) || staffUser.station;
+  const isRetired = retirementInfo?.status === "retired";
+  const levelLabel =
+    staffUser.level != null
+      ? (genericData?.levels?.find(
+          (level) => Number(level.level_number) === Number(staffUser.level),
+        )?.level ?? `GL ${staffUser.level}`)
+      : "-";
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -184,10 +193,6 @@ const StaffDashboard = () => {
                   </span>
                 </div>
               )}
-            </div>
-            {/* Online indicator */}
-            <div className="absolute -bottom-1 -right-1 p-1 bg-linear-to-br from-emerald-600 to-emerald-700 rounded-full shadow-lg">
-              <div className="w-3 h-3 rounded-full bg-emerald-300 animate-pulse" />
             </div>
           </div>
 
@@ -239,11 +244,34 @@ const StaffDashboard = () => {
               </div>
             </div>
 
-            {isLoadingChangeRequests ? (
+            {changeRequestCounts.isError ? (
+              <div
+                role="alert"
+                className="flex flex-col items-center gap-3 rounded-xl border border-red-200 bg-red-50 py-6 text-center text-sm text-red-700"
+              >
+                <p>
+                  {getErrorMessage(
+                    changeRequestCounts.error,
+                    "Your change requests could not be loaded.",
+                  )}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => changeRequestCounts.refetch()}
+                  disabled={changeRequestCounts.isFetching}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 font-medium hover:bg-red-100 disabled:opacity-60"
+                >
+                  <RefreshCw
+                    className={`h-4 w-4 ${changeRequestCounts.isFetching ? "animate-spin" : ""}`}
+                  />
+                  Try again
+                </button>
+              </div>
+            ) : changeRequestCounts.isPending ? (
               <div className="flex items-center justify-center py-8">
                 <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
               </div>
-            ) : changeRequests.length === 0 ? (
+            ) : totalRequests === 0 ? (
               <div className="text-center py-8">
                 <FileText className="w-12 h-12 text-slate-300 mx-auto mb-3" />
                 <p className="text-slate-500">No change requests yet</p>
@@ -254,11 +282,9 @@ const StaffDashboard = () => {
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {/* Pending */}
-                <button
-                  onClick={() =>
-                    navigate(`${ROUTES.CHANGE_REQUESTS}?status=pending`)
-                  }
-                  className="group p-4 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer text-left transition-all duration-300 hover:shadow-lg hover:border-amber-400 hover:bg-amber-100 hover:scale-[1.02] active:scale-[0.98]"
+                <Link
+                  to={`${ROUTES.CHANGE_REQUESTS}?status=pending`}
+                  className="group p-4 rounded-xl bg-amber-50 border border-amber-200 block text-left transition-all duration-300 hover:shadow-lg hover:border-amber-400 hover:bg-amber-100 hover:scale-[1.02] active:scale-[0.98]"
                 >
                   <div className="flex items-center justify-between mb-2">
                     <div className="flex items-center gap-3">
@@ -279,14 +305,12 @@ const StaffDashboard = () => {
                   <p className="text-xs text-slate-500 mt-1 group-hover:text-slate-600">
                     Awaiting approval
                   </p>
-                </button>
+                </Link>
 
                 {/* Approved */}
-                <button
-                  onClick={() =>
-                    navigate(`${ROUTES.CHANGE_REQUESTS}?status=approved`)
-                  }
-                  className="group p-4 rounded-xl bg-emerald-50 border border-emerald-200 cursor-pointer text-left transition-all duration-300 hover:shadow-lg hover:border-emerald-400 hover:bg-emerald-100 hover:scale-[1.02] active:scale-[0.98]"
+                <Link
+                  to={`${ROUTES.CHANGE_REQUESTS}?status=approved`}
+                  className="group p-4 rounded-xl bg-emerald-50 border border-emerald-200 block text-left transition-all duration-300 hover:shadow-lg hover:border-emerald-400 hover:bg-emerald-100 hover:scale-[1.02] active:scale-[0.98]"
                 >
                   <div className="flex items-center justify-between mb-2">
                     <div className="flex items-center gap-3">
@@ -307,14 +331,12 @@ const StaffDashboard = () => {
                   <p className="text-xs text-slate-500 mt-1 group-hover:text-slate-600">
                     Successfully processed
                   </p>
-                </button>
+                </Link>
 
                 {/* Rejected */}
-                <button
-                  onClick={() =>
-                    navigate(`${ROUTES.CHANGE_REQUESTS}?status=rejected`)
-                  }
-                  className="group p-4 rounded-xl bg-red-50 border border-red-200 cursor-pointer text-left transition-all duration-300 hover:shadow-lg hover:border-red-400 hover:bg-red-100 hover:scale-[1.02] active:scale-[0.98]"
+                <Link
+                  to={`${ROUTES.CHANGE_REQUESTS}?status=rejected`}
+                  className="group p-4 rounded-xl bg-red-50 border border-red-200 block text-left transition-all duration-300 hover:shadow-lg hover:border-red-400 hover:bg-red-100 hover:scale-[1.02] active:scale-[0.98]"
                 >
                   <div className="flex items-center justify-between mb-2">
                     <div className="flex items-center gap-3">
@@ -335,7 +357,7 @@ const StaffDashboard = () => {
                   <p className="text-xs text-slate-500 mt-1 group-hover:text-slate-600">
                     Review feedback
                   </p>
-                </button>
+                </Link>
               </div>
             )}
           </div>
@@ -347,9 +369,9 @@ const StaffDashboard = () => {
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
               {/* View Profile */}
-              <button
-                onClick={() => navigate(ROUTES.PROFILE_EDIT)}
-                className="group p-3 sm:p-4 bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md hover:border-blue-300 transition-all duration-300 text-left"
+              <Link
+                to={ROUTES.PROFILE_EDIT}
+                className="group block p-3 sm:p-4 bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md hover:border-blue-300 transition-all duration-300 text-left"
               >
                 <div className="p-2 sm:p-3 rounded-xl bg-blue-100 text-blue-600 w-fit mb-2 sm:mb-3 group-hover:bg-blue-500 group-hover:text-white transition-colors">
                   <UserPen className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -360,12 +382,12 @@ const StaffDashboard = () => {
                 <p className="text-xs text-slate-500 mt-0.5 hidden sm:block">
                   Manage your information
                 </p>
-              </button>
+              </Link>
 
               {/* View Qualifications */}
-              <button
-                onClick={() => navigate(ROUTES.QUALIFICATIONS)}
-                className="group p-3 sm:p-4 bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md hover:border-purple-300 transition-all duration-300 text-left"
+              <Link
+                to={ROUTES.QUALIFICATIONS}
+                className="group block p-3 sm:p-4 bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md hover:border-purple-300 transition-all duration-300 text-left"
               >
                 <div className="p-2 sm:p-3 rounded-xl bg-purple-100 text-purple-600 w-fit mb-2 sm:mb-3 group-hover:bg-purple-500 group-hover:text-white transition-colors">
                   <GraduationCap className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -376,12 +398,12 @@ const StaffDashboard = () => {
                 <p className="text-xs text-slate-500 mt-0.5 hidden sm:block">
                   Manage credentials
                 </p>
-              </button>
+              </Link>
 
               {/* Make Complaint */}
               <button
                 onClick={() => setIsComplaintModalOpen(true)}
-                className="group p-3 sm:p-4 bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md hover:border-amber-300 transition-all duration-300 text-left"
+                className="group block p-3 sm:p-4 bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md hover:border-amber-300 transition-all duration-300 text-left"
               >
                 <div className="p-2 sm:p-3 rounded-xl bg-amber-100 text-amber-600 w-fit mb-2 sm:mb-3 group-hover:bg-amber-500 group-hover:text-white transition-colors">
                   <MessageSquarePlus className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -395,9 +417,9 @@ const StaffDashboard = () => {
               </button>
 
               {/* View Help Desk */}
-              <button
-                onClick={() => navigate(ROUTES.HELP_DESK)}
-                className="group p-3 sm:p-4 bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md hover:border-teal-300 transition-all duration-300 text-left"
+              <Link
+                to={ROUTES.HELP_DESK}
+                className="group block p-3 sm:p-4 bg-white rounded-xl border border-slate-200 shadow-sm hover:shadow-md hover:border-teal-300 transition-all duration-300 text-left"
               >
                 <div className="p-2 sm:p-3 rounded-xl bg-teal-100 text-teal-600 w-fit mb-2 sm:mb-3 group-hover:bg-teal-500 group-hover:text-white transition-colors">
                   <HelpCircle className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -408,7 +430,7 @@ const StaffDashboard = () => {
                 <p className="text-xs text-slate-500 mt-0.5 hidden sm:block">
                   View your tickets
                 </p>
-              </button>
+              </Link>
             </div>
           </div>
         </div>
@@ -460,13 +482,8 @@ const StaffDashboard = () => {
                   Current Posting
                 </p>
                 <p className="text-base sm:text-lg font-bold text-slate-800 mt-1 truncate">
-                  {staffUser.station || "Not assigned"}
+                  {postingLocation || "Not assigned"}
                 </p>
-                {postingStateName && (
-                  <p className="text-sm text-slate-600 truncate">
-                    {postingStateName}
-                  </p>
-                )}
               </div>
             </div>
           </div>
@@ -482,7 +499,7 @@ const StaffDashboard = () => {
                   Level & Step
                 </p>
                 <p className="text-base sm:text-lg font-bold text-slate-800 mt-1">
-                  Level {staffUser.level ?? "-"}, Step {staffUser.step ?? "-"}
+                  {levelLabel}, Step {staffUser.step ?? "-"}
                 </p>
                 <p className="text-sm text-slate-600 truncate">
                   {staffUser.present_rank_name || "No rank assigned"}
@@ -492,7 +509,28 @@ const StaffDashboard = () => {
           </div>
 
           {/* Retirement Countdown Card */}
-          {retirementInfo ? (
+          {isRetired ? (
+            <div className="bg-slate-100 rounded-xl p-4 sm:p-5 border border-slate-300">
+              <div className="flex items-start gap-3 sm:gap-4">
+                <div className="p-2 sm:p-3 rounded-xl bg-slate-600 shrink-0">
+                  <Timer className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                    Retirement
+                  </p>
+                  <p className="text-base sm:text-lg font-bold text-slate-800 mt-1">
+                    Retired
+                  </p>
+                  <p className="text-sm text-slate-600">
+                    {staffUser.retirement_date_formatted
+                      ? `Since ${staffUser.retirement_date_formatted}`
+                      : "Retirement date reached"}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : retirementInfo ? (
             <div className="bg-linear-to-br from-slate-100 to-slate-200 rounded-xl p-4 sm:p-5 border border-slate-300">
               <div className="flex items-start gap-3 sm:gap-4">
                 <div className="p-2 sm:p-3 rounded-xl bg-linear-to-br from-slate-600 to-slate-700 shadow-md shrink-0">

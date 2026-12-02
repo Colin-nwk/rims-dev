@@ -46,8 +46,19 @@ export interface Role {
   prison?: Prison | null;
   state?: State | null;
   zone?: Zone | null;
+  /** Admin accounts holding the role. */
+  users_count?: number;
+  /** Staff accounts holding the role. */
+  staff_count?: number;
   created_at?: string;
   updated_at?: string;
+}
+
+export const SUPER_ADMIN_SLUG = "super-admin";
+
+/** Everyone who loses access when the role is deleted. */
+export function roleHolderCount(role: Role): number {
+  return (role.users_count ?? 0) + (role.staff_count ?? 0);
 }
 
 // Create Role DTO
@@ -114,11 +125,11 @@ export function getScopeDescription(role: Role): string {
   if (role.scopeless) {
     return "Full Access (Scopeless)";
   }
-  const scopes: string[] = [];
-  if (role.zone) scopes.push(`Zone: ${role.zone.name}`);
-  if (role.state) scopes.push(`State: ${role.state.name}`);
-  if (role.prison) scopes.push(`Custodial Center: ${role.prison.name}`);
-  return scopes.length > 0 ? scopes.join(" • ") : "No scope defined";
+  // Only the most specific level is stored (the backend clears the wider ones).
+  if (role.prison) return `Custodial Center: ${role.prison.name}`;
+  if (role.state) return `State: ${role.state.name}`;
+  if (role.zone) return `Zone: ${role.zone.name}`;
+  return "Own records only";
 }
 
 // Helper to generate slug from name

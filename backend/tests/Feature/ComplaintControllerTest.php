@@ -25,6 +25,28 @@ class ComplaintControllerTest extends TestCase
         (new \App\Providers\AppServiceProvider($this->app))->boot(); // Reboot gates
     }
 
+    public function test_staff_can_create_ticket_in_profile_update_category()
+    {
+        $staff = Staff::factory()->create(['password' => Hash::make('password')]);
+        \Illuminate\Support\Facades\Gate::define('complaint.create', fn () => true);
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/complaints', [
+                'subject' => 'Profile update request: Surname',
+                'category' => 'Profile Update',
+                'message' => 'Please update my surname on the register.',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.category', 'Profile Update');
+
+        $this->assertDatabaseHas('complaints', ['subject' => 'Profile update request: Surname', 'category' => 'Profile Update']);
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/complaints', ['subject' => 'Bad', 'category' => 'Profile'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('category');
+    }
+
     public function test_user_without_permission_sees_only_own_complaints()
     {
         $me = Staff::factory()->create(['password' => Hash::make('password')]);

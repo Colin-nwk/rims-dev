@@ -137,12 +137,12 @@ class StaffImportService
         }
 
         if (isset($data['command'])) {
-            $stateId = State::query()->whereRaw('UPPER(state) = ?', [strtoupper(trim((string) $data['command']))])->value('id');
-            if ($stateId) {
+            $command = trim((string) $data['command']);
+            if (PostingResolver::isHeadquartersName($command)) {
+                $data['posting_category'] = PostingResolver::HEADQUARTERS;
+            } elseif ($stateId = State::query()->whereRaw('UPPER(state) = ?', [strtoupper($command)])->value('id')) {
                 $data['posting_state_id'] = $stateId;
-                $data['posting_category'] = (int) $stateId === (int) PostingResolver::headquartersStateId()
-                    ? PostingResolver::HEADQUARTERS
-                    : PostingResolver::STATE;
+                $data['posting_category'] = PostingResolver::STATE;
             }
             unset($data['command']);
         }

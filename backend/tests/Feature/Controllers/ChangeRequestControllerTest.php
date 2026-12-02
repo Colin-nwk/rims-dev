@@ -81,7 +81,7 @@ class ChangeRequestControllerTest extends TestCase
         ]);
 
         $response = $this->postJson("/api/v1/change-requests/{$cr->id}/reject", [
-            'reason' => 'Bad Data',
+            'reason' => 'Bad data in the submitted fields',
         ]);
 
         $response->assertStatus(200);
@@ -89,7 +89,7 @@ class ChangeRequestControllerTest extends TestCase
         $this->assertDatabaseHas('change_requests', [
             'id' => $cr->id,
             'status' => 'REJECTED',
-            'rejection_reason' => 'Bad Data',
+            'rejection_reason' => 'Bad data in the submitted fields',
         ]);
     }
 

@@ -10,85 +10,81 @@ interface UserDeleteModalProps {
   onConfirm: () => void;
   user: AdminUser | null;
   isLoading?: boolean;
+  /** Server error from the last attempt, shown in the modal. */
+  error?: string | null;
 }
 
+/** Deleting an admin account is submitted for approval, like creating or editing one. */
 export const UserDeleteModal: React.FC<UserDeleteModalProps> = ({
   isOpen,
   onClose,
   onConfirm,
   user,
   isLoading = false,
+  error,
 }) => {
   if (!user) return null;
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="sm" showCloseButton={false}>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      size="sm"
+      showCloseButton={false}
+      closeOnBackdrop={!isLoading}
+      closeOnEscape={!isLoading}
+    >
       <div className="text-center">
-        {/* Warning Icon */}
-        <div className="mx-auto w-16 h-16 rounded-full bg-red-100 flex items-center justify-center mb-4">
-          <AlertTriangle className="w-8 h-8 text-red-600" />
+        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-red-100">
+          <AlertTriangle className="h-8 w-8 text-red-600" />
         </div>
 
-        {/* Title */}
-        <h3 className="text-xl font-bold text-slate-900 mb-2">Delete User?</h3>
-        <p className="text-sm text-slate-500 mb-6">
-          This action cannot be undone.
+        <h3 className="mb-2 text-xl font-bold text-slate-900">Request user deletion?</h3>
+        <p className="mb-6 text-sm text-slate-500">
+          The account is deleted only after an approver accepts the request.
         </p>
 
-        {/* User being deleted */}
-        <div className="flex items-center gap-3 p-4 bg-slate-50 rounded-xl border border-slate-100 mb-6 text-left">
-          <div className="w-12 h-12 rounded-xl bg-linear-to-br from-ncos-green-400 to-ncos-green-600 flex items-center justify-center text-white font-bold shadow-md">
+        <div className="mb-6 flex items-center gap-3 rounded-lg border border-slate-100 bg-slate-50 p-4 text-left">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-linear-to-br from-ncos-green-400 to-ncos-green-600 font-bold text-white shadow-md">
             {getUserInitials(user.name)}
           </div>
-          <div className="flex-1 min-w-0">
-            <p className="font-semibold text-slate-900 truncate">{user.name}</p>
-            <p className="text-sm text-slate-500 truncate">{user.email}</p>
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-semibold text-slate-900">{user.name}</p>
+            <p className="truncate text-sm text-slate-500">{user.email}</p>
           </div>
         </div>
 
-        {/* Warning details */}
-        <div className="text-left mb-6 space-y-2">
-          <p className="text-sm text-slate-600">Deleting this user will:</p>
-          <ul className="text-sm text-slate-500 space-y-1.5">
+        <div className="mb-6 space-y-2 text-left">
+          <p className="text-sm text-slate-600">Once approved, this will:</p>
+          <ul className="space-y-1.5 text-sm text-slate-500">
             <li className="flex items-start gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-red-400 mt-1.5 shrink-0" />
-              Remove all associated data permanently
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-red-400" />
+              Delete the admin account permanently
             </li>
             <li className="flex items-start gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-red-400 mt-1.5 shrink-0" />
-              Clear all role assignments
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-red-400" />
+              Remove all of its role assignments
             </li>
             <li className="flex items-start gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-red-400 mt-1.5 shrink-0" />
-              Revoke system access immediately
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-red-400" />
+              Sign it out of every device
             </li>
           </ul>
         </div>
 
-        {/* Actions */}
-        <div className="flex flex-col-reverse sm:flex-row gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={isLoading}
-            className="w-full sm:flex-1"
-          >
+        {error ? (
+          <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-left text-sm text-red-700">
+            {error}
+          </p>
+        ) : null}
+
+        <div className="flex flex-col-reverse gap-3 sm:flex-row">
+          <Button type="button" variant="outline" onClick={onClose} disabled={isLoading} className="w-full sm:flex-1">
             Cancel
           </Button>
-          <Button
-            type="button"
-            variant="danger"
-            onClick={onConfirm}
-            disabled={isLoading}
-            className="w-full sm:flex-1"
-          >
-            {isLoading ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-            ) : (
-              <Trash2 className="w-4 h-4 mr-2" />
-            )}
-            Delete User
+          <Button type="button" variant="danger" onClick={onConfirm} disabled={isLoading} className="w-full sm:flex-1">
+            {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
+            Submit for approval
           </Button>
         </div>
       </div>

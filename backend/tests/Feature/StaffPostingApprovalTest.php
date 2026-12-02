@@ -98,9 +98,10 @@ class StaffPostingApprovalTest extends TestCase
         $this->assertEquals('Old Station', $posting->station_name);
     }
 
-    public function test_delete_does_not_require_approval(): void
+    public function test_delete_creates_change_request_and_only_deletes_on_approval(): void
     {
         $user = User::factory()->create();
+        $admin = User::factory()->create();
         $staff = Staff::factory()->create(['service_no' => 'POST_TEST_03']);
         $posting = StaffPosting::factory()->create([
             'service_no' => 'POST_TEST_03',
@@ -112,15 +113,43 @@ class StaffPostingApprovalTest extends TestCase
 
         $response = $this->deleteJson("/api/v1/staff-postings/{$posting->id}");
 
-        $response->assertStatus(200);
+        $response->assertStatus(202)
+            ->assertJsonPath('data.status', 'PENDING')
+            ->assertJsonPath('data.type', 'DELETE');
 
-        // Verify posting was deleted directly (no change request)
-        $this->assertDatabaseMissing('staff_postings', ['id' => $posting->id]);
-        $this->assertDatabaseMissing('change_requests', [
+        $this->assertDatabaseHas('staff_postings', ['id' => $posting->id]);
+        $this->assertDatabaseHas('change_requests', [
             'model_id' => $posting->id,
             'model_type' => 'App\Models\StaffPosting',
             'type' => 'DELETE',
+            'status' => 'PENDING',
         ]);
+
+        $this->deleteJson("/api/v1/staff-postings/{$posting->id}")->assertStatus(422);
+
+        $this->changeRequestService->approve($response->json('data.id'), $admin);
+
+        $this->assertDatabaseMissing('staff_postings', ['id' => $posting->id]);
+        $this->assertDatabaseHas('change_requests', [
+            'id' => $response->json('data.id'),
+            'status' => 'APPROVED',
+        ]);
+    }
+
+    public function test_rejected_delete_request_keeps_the_posting(): void
+    {
+        $user = User::factory()->create();
+        $admin = User::factory()->create();
+        $posting = StaffPosting::factory()->create(['station_name' => 'Keep Me']);
+        $this->actingAs($user);
+
+        Gate::define('staff-posting.delete', fn () => true);
+
+        $requestId = $this->deleteJson("/api/v1/staff-postings/{$posting->id}")->json('data.id');
+
+        $this->changeRequestService->reject($requestId, $admin, 'Not needed');
+
+        $this->assertDatabaseHas('staff_postings', ['id' => $posting->id]);
     }
 
     public function test_approve_create_request_creates_posting_record(): void

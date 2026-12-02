@@ -2,23 +2,17 @@ import type {
   PostingCategory,
 } from "@/lib/helpers/postingLocation";
 
+/** Slim staff summary embedded in each posting row. */
 export interface StaffPostingStaff {
+  id?: number;
   service_no: string;
   surname: string;
   first_name: string;
   other_names?: string | null;
   photo?: string | null;
+  present_rank?: number | string | null;
   present_rank_name?: string | null;
-  initial_rank_name?: string | null;
-}
-
-export interface StaffPostingCreator {
-  id: number;
-  name?: string | null;
-  email?: string | null;
-  service_no?: string | null;
-  surname?: string | null;
-  first_name?: string | null;
+  updated_at?: string | null;
 }
 
 export type StaffPostingStatus = "active" | "completed" | "terminated";
@@ -45,19 +39,31 @@ export interface StaffPosting {
   created_at: string;
   updated_at: string;
   staff?: StaffPostingStaff | null;
-  creator?: StaffPostingCreator | null;
 }
 
 export interface StaffPostingFilters {
   service_no?: string;
   type?: string;
   posting_category?: PostingCategory | string;
+  zone_id?: number;
+  posting_state_id?: number;
+  prison?: number;
+  training_institute_id?: number;
   status?: StaffPostingStatus | string;
   station_name?: string;
   search?: string;
-  sort?: string;
+  sort?: StaffPostingSortField;
   sort_dir?: "asc" | "desc";
 }
+
+/** Columns the API can sort postings by (anything else falls back to newest first). */
+export type StaffPostingSortField =
+  | "start_date"
+  | "end_date"
+  | "created_at"
+  | "service_no"
+  | "posting_category"
+  | "status";
 
 /** Location fields shared with the staff form (see PostingLocationFields). */
 export interface StaffPostingLocationDTO {

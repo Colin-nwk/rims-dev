@@ -1,83 +1,90 @@
 import React from "react";
-import { Formik, Form, Field, ErrorMessage } from "formik";
+import { Formik, Form, Field, ErrorMessage, type FormikHelpers } from "formik";
 import { toFormikValidationSchema } from "zod-formik-adapter";
-import {
-  Loader2,
-  User,
-  Mail,
-  Lock,
-  Eye,
-  EyeOff,
-  Info,
-  KeyRound,
-} from "lucide-react";
+import { Loader2, User, Mail, Lock, Eye, EyeOff, Info, KeyRound, Clock } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
+import { DirtyReporter } from "@/components/ui/DirtyReporter";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
+import { applyServerFieldErrors, getErrorMessage } from "@/lib/api/errors";
 import {
   type AdminUser,
+  type CreateUserDTO,
+  type UpdateUserDTO,
   createUserSchema,
   updateUserSchema,
   type CreateUserFormData,
   type UpdateUserFormData,
   USER_STATUS_OPTIONS,
+  MIN_PASSWORD_LENGTH,
 } from "@/lib/api/users";
 
 interface UserFormModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (data: CreateUserFormData | UpdateUserFormData) => void;
+  /** Resolves when the request was submitted; rejects with the API error. */
+  onSubmit: (data: CreateUserDTO | UpdateUserDTO) => Promise<unknown>;
   user?: AdminUser | null;
   isLoading?: boolean;
 }
 
-export const UserFormModal: React.FC<UserFormModalProps> = ({
-  isOpen,
-  onClose,
-  onSubmit,
-  user,
-  isLoading = false,
-}) => {
+type FormValues = CreateUserFormData | UpdateUserFormData;
+
+const inputClass = (invalid: boolean) =>
+  `w-full rounded-lg border bg-white py-2.5 pl-10 pr-4 text-sm transition-colors outline-none focus:ring-2 ${
+    invalid
+      ? "border-red-300 focus:border-red-500 focus:ring-red-200"
+      : "border-slate-300 focus:border-ncos-green-500 focus:ring-ncos-green-500"
+  }`;
+const labelClass = "block text-sm font-medium text-slate-700";
+const errorClass = "mt-1 text-xs text-red-600";
+
+/** Only the fields that changed, so an edit request never repeats unchanged values. */
+function changedFields(initial: FormValues, values: FormValues): UpdateUserDTO {
+  const changes: UpdateUserDTO = {};
+  if (values.name.trim() !== initial.name) changes.name = values.name.trim();
+  if (values.email.trim().toLowerCase() !== initial.email) changes.email = values.email.trim().toLowerCase();
+  const status = (values as UpdateUserFormData).status;
+  if (status && status !== (initial as UpdateUserFormData).status) changes.status = status;
+  if (values.password) {
+    changes.password = values.password;
+    changes.password_confirmation = values.password_confirmation;
+  }
+  return changes;
+}
+
+export const UserFormModal: React.FC<UserFormModalProps> = ({ isOpen, onClose, onSubmit, user, isLoading = false }) => {
   const [showPassword, setShowPassword] = React.useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = React.useState(false);
   const [showPasswordSection, setShowPasswordSection] = React.useState(false);
+  const [formError, setFormError] = React.useState<string | null>(null);
+  const { setIsDirty, confirmLeave } = useUnsavedChangesGuard();
 
   const isEditing = !!user;
-  const title = isEditing ? "Edit User" : "Create New User";
-  const description = isEditing
-    ? "Update user information. Changes may require approval."
-    : "Add a new admin user to the system.";
+  const idPrefix = isEditing ? `user-${user.id}` : "user-new";
 
-  const initialValues: CreateUserFormData | UpdateUserFormData = isEditing
-    ? {
-        name: user.name,
-        email: user.email,
-        status: user.status,
-        password: "",
-        password_confirmation: "",
-      }
-    : {
-        name: "",
-        email: "",
-        password: "",
-        password_confirmation: "",
-      };
+  const initialValues: FormValues = isEditing
+    ? { name: user.name, email: user.email, status: user.status, password: "", password_confirmation: "" }
+    : { name: "", email: "", password: "", password_confirmation: "" };
 
-  const validationSchema = isEditing
-    ? toFormikValidationSchema(updateUserSchema)
-    : toFormikValidationSchema(createUserSchema);
+  const handleClose = () => {
+    if (isLoading || !confirmLeave()) return;
+    setIsDirty(false);
+    onClose();
+  };
 
-  const handleSubmit = (values: CreateUserFormData | UpdateUserFormData) => {
-    // Remove empty password fields when editing
-    if (isEditing) {
-      const data = { ...values };
-      if (!data.password || data.password.length === 0) {
-        const { ...rest } = data;
-        onSubmit(rest as UpdateUserFormData);
-      } else {
-        onSubmit(data);
-      }
-    } else {
-      onSubmit(values);
+  const handleSubmit = async (values: FormValues, helpers: FormikHelpers<FormValues>) => {
+    setFormError(null);
+    const payload: CreateUserDTO | UpdateUserDTO = isEditing
+      ? changedFields(initialValues, values)
+      : { ...(values as CreateUserFormData), name: values.name.trim(), email: values.email.trim().toLowerCase() };
+
+    try {
+      await onSubmit(payload);
+      setIsDirty(false);
+    } catch (error) {
+      const fields = applyServerFieldErrors(error, helpers);
+      if (fields.length === 0) setFormError(getErrorMessage(error, "We could not submit this request. Please try again."));
     }
   };
 
@@ -87,91 +94,106 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       setShowPasswordSection(false);
       setShowPassword(false);
       setShowConfirmPassword(false);
+      setFormError(null);
     }
   }, [isOpen]);
+
+  const passwordField = (
+    name: "password" | "password_confirmation",
+    label: string,
+    visible: boolean,
+    toggle: () => void,
+    errors: Partial<Record<string, string>>,
+    touched: Partial<Record<string, boolean>>,
+  ) => (
+    <div className="space-y-1.5">
+      <label htmlFor={`${idPrefix}-${name}`} className={labelClass}>
+        {label} {!isEditing && <span className="text-red-500">*</span>}
+      </label>
+      <div className="relative">
+        <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <Field
+          id={`${idPrefix}-${name}`}
+          name={name}
+          type={visible ? "text" : "password"}
+          autoComplete="new-password"
+          placeholder="••••••••"
+          className={`${inputClass(Boolean(errors[name] && touched[name]))} pr-10`}
+        />
+        <button
+          type="button"
+          onClick={toggle}
+          className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600"
+          aria-label={visible ? "Hide password" : "Show password"}
+        >
+          {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        </button>
+      </div>
+      <ErrorMessage name={name} component="p" className={errorClass} />
+    </div>
+  );
 
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
-      title={title}
-      description={description}
+      onClose={handleClose}
+      title={isEditing ? "Edit User" : "Create New User"}
+      description={isEditing ? "Changes are submitted for approval before they take effect." : "Add a new admin user to the system."}
       size="md"
+      closeOnBackdrop={!isLoading}
+      closeOnEscape={!isLoading}
     >
       <Formik
         initialValues={initialValues}
-        validationSchema={validationSchema}
+        validationSchema={isEditing ? toFormikValidationSchema(updateUserSchema) : toFormikValidationSchema(createUserSchema)}
         onSubmit={handleSubmit}
         enableReinitialize
         validateOnChange={false}
-        validateOnBlur={true}
+        validateOnBlur
       >
-        {({ errors, touched, setFieldValue, dirty }) => (
-          <Form className="space-y-5">
-            {/* Name field */}
+        {({ errors, touched, setFieldValue, dirty, isSubmitting }) => (
+          <Form className="space-y-5" noValidate>
+            <DirtyReporter dirty={dirty} onChange={setIsDirty} />
+
+            {isEditing && user.has_pending_change ? (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                <Clock className="mt-0.5 h-4 w-4 shrink-0" />
+                This account already has a change waiting for approval. A new request is reviewed separately.
+              </div>
+            ) : null}
+
             <div className="space-y-1.5">
-              <label className="block text-sm font-medium text-slate-700">
+              <label htmlFor={`${idPrefix}-name`} className={labelClass}>
                 Full Name <span className="text-red-500">*</span>
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
-                  <User className="w-4 h-4 text-slate-400" />
-                </div>
-                <Field
-                  name="name"
-                  type="text"
-                  placeholder="John Doe"
-                  className={`w-full pl-10 pr-4 py-2.5 sm:py-3 border rounded-xl text-sm transition-all duration-200 outline-none ${
-                    errors.name && touched.name
-                      ? "border-red-300 bg-red-50 focus:border-red-500 focus:ring-2 focus:ring-red-500/20"
-                      : "border-slate-200 bg-slate-50 focus:border-ncos-green-500 focus:ring-2 focus:ring-ncos-green-500/20 focus:bg-white"
-                  }`}
-                />
+                <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Field id={`${idPrefix}-name`} name="name" type="text" autoComplete="name" placeholder="John Doe" className={inputClass(Boolean(errors.name && touched.name))} />
               </div>
-              <ErrorMessage
-                name="name"
-                component="p"
-                className="text-xs text-red-500 mt-1"
-              />
+              <ErrorMessage name="name" component="p" className={errorClass} />
             </div>
 
-            {/* Email field */}
             <div className="space-y-1.5">
-              <label className="block text-sm font-medium text-slate-700">
+              <label htmlFor={`${idPrefix}-email`} className={labelClass}>
                 Email Address <span className="text-red-500">*</span>
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
-                  <Mail className="w-4 h-4 text-slate-400" />
-                </div>
-                <Field
-                  name="email"
-                  type="email"
-                  placeholder="john@example.com"
-                  className={`w-full pl-10 pr-4 py-2.5 sm:py-3 border rounded-xl text-sm transition-all duration-200 outline-none ${
-                    errors.email && touched.email
-                      ? "border-red-300 bg-red-50 focus:border-red-500 focus:ring-2 focus:ring-red-500/20"
-                      : "border-slate-200 bg-slate-50 focus:border-ncos-green-500 focus:ring-2 focus:ring-ncos-green-500/20 focus:bg-white"
-                  }`}
-                />
+                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Field id={`${idPrefix}-email`} name="email" type="email" autoComplete="email" placeholder="john@example.com" className={inputClass(Boolean(errors.email && touched.email))} />
               </div>
-              <ErrorMessage
-                name="email"
-                component="p"
-                className="text-xs text-red-500 mt-1"
-              />
+              <ErrorMessage name="email" component="p" className={errorClass} />
             </div>
 
-            {/* Status field - only for editing */}
             {isEditing && (
               <div className="space-y-1.5">
-                <label className="block text-sm font-medium text-slate-700">
+                <label htmlFor={`${idPrefix}-status`} className={labelClass}>
                   Status
                 </label>
                 <Field
                   as="select"
+                  id={`${idPrefix}-status`}
                   name="status"
-                  className="w-full px-4 py-2.5 sm:py-3 border border-slate-200 rounded-xl text-sm bg-slate-50 focus:border-ncos-green-500 focus:ring-2 focus:ring-ncos-green-500/20 focus:bg-white transition-all duration-200 outline-none appearance-none cursor-pointer"
+                  className="w-full cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none transition-colors focus:border-ncos-green-500 focus:ring-2 focus:ring-ncos-green-500"
                 >
                   {USER_STATUS_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>
@@ -179,28 +201,27 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                     </option>
                   ))}
                 </Field>
+                <ErrorMessage name="status" component="p" className={errorClass} />
               </div>
             )}
 
-            {/* Password section toggle for editing */}
             {isEditing && !showPasswordSection && (
               <button
                 type="button"
                 onClick={() => setShowPasswordSection(true)}
-                className="flex items-center gap-2 text-sm font-medium text-ncos-green-700 hover:text-ncos-green-800 transition-colors"
+                className="flex items-center gap-2 text-sm font-medium text-ncos-green-700 transition-colors hover:text-ncos-green-800"
               >
-                <KeyRound className="w-4 h-4" />
+                <KeyRound className="h-4 w-4" />
                 Change Password
               </button>
             )}
 
-            {/* Password fields - always show for creation, toggle for editing */}
             {(!isEditing || showPasswordSection) && (
               <div className="space-y-4">
                 {isEditing && (
                   <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-semibold text-slate-700 flex items-center gap-2">
-                      <KeyRound className="w-4 h-4 text-slate-500" />
+                    <h4 className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                      <KeyRound className="h-4 w-4 text-slate-500" />
                       Change Password
                     </h4>
                     <button
@@ -210,7 +231,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                         setFieldValue("password", "");
                         setFieldValue("password_confirmation", "");
                       }}
-                      className="text-xs text-slate-500 hover:text-slate-700 transition-colors"
+                      className="text-xs text-slate-500 transition-colors hover:text-slate-700"
                     >
                       Cancel
                     </button>
@@ -218,122 +239,37 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                 )}
 
                 <div className="grid gap-5 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <label className="block text-sm font-medium text-slate-700">
-                      {isEditing ? "New Password" : "Password"}{" "}
-                      {!isEditing && <span className="text-red-500">*</span>}
-                    </label>
-                    <div className="relative">
-                      <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
-                        <Lock className="w-4 h-4 text-slate-400" />
-                      </div>
-                      <Field
-                        name="password"
-                        type={showPassword ? "text" : "password"}
-                        placeholder="••••••••"
-                        className={`w-full pl-10 pr-10 py-2.5 sm:py-3 border rounded-xl text-sm transition-all duration-200 outline-none ${
-                          errors.password && touched.password
-                            ? "border-red-300 bg-red-50 focus:border-red-500 focus:ring-2 focus:ring-red-500/20"
-                            : "border-slate-200 bg-slate-50 focus:border-ncos-green-500 focus:ring-2 focus:ring-ncos-green-500/20 focus:bg-white"
-                        }`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600"
-                      >
-                        {showPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                    <ErrorMessage
-                      name="password"
-                      component="p"
-                      className="text-xs text-red-500 mt-1"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="block text-sm font-medium text-slate-700">
-                      Confirm{" "}
-                      {!isEditing && <span className="text-red-500">*</span>}
-                    </label>
-                    <div className="relative">
-                      <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
-                        <Lock className="w-4 h-4 text-slate-400" />
-                      </div>
-                      <Field
-                        name="password_confirmation"
-                        type={showConfirmPassword ? "text" : "password"}
-                        placeholder="••••••••"
-                        className={`w-full pl-10 pr-10 py-2.5 sm:py-3 border rounded-xl text-sm transition-all duration-200 outline-none ${
-                          errors.password_confirmation && touched.password_confirmation
-                            ? "border-red-300 bg-red-50 focus:border-red-500 focus:ring-2 focus:ring-red-500/20"
-                            : "border-slate-200 bg-slate-50 focus:border-ncos-green-500 focus:ring-2 focus:ring-ncos-green-500/20 focus:bg-white"
-                        }`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setShowConfirmPassword(!showConfirmPassword)
-                        }
-                        className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600"
-                      >
-                        {showConfirmPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                    <ErrorMessage
-                      name="password_confirmation"
-                      component="p"
-                      className="text-xs text-red-500 mt-1"
-                    />
-                  </div>
+                  {passwordField("password", isEditing ? "New Password" : "Password", showPassword, () => setShowPassword((value) => !value), errors, touched)}
+                  {passwordField("password_confirmation", "Confirm", showConfirmPassword, () => setShowConfirmPassword((value) => !value), errors, touched)}
                 </div>
 
-                {/* Password requirements hint */}
-                <p className="text-xs text-slate-500 flex items-start gap-1.5">
-                  <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                  <span>
-                    Min 8 characters with uppercase, lowercase, and number
-                  </span>
+                <p className="flex items-start gap-1.5 text-xs text-slate-500">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>At least {MIN_PASSWORD_LENGTH} characters</span>
                 </p>
               </div>
             )}
 
-            {/* Notice */}
-            <div className="flex items-start gap-3 p-3 bg-amber-50 rounded-xl border border-amber-100">
-              <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-3 rounded-lg border border-amber-100 bg-amber-50 p-3">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
               <p className="text-xs text-amber-800">
-                {isEditing
-                  ? "Changes will be submitted for approval before taking effect."
-                  : "New user creation requires approval from a supervisor."}
+                {isEditing ? "Changes will be submitted for approval before taking effect." : "New user creation requires approval from a supervisor."}
               </p>
             </div>
 
-            {/* Actions */}
-            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3 pt-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={onClose}
-                className="w-full sm:w-auto"
-              >
+            {formError ? (
+              <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                {formError}
+              </p>
+            ) : null}
+
+            <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-end">
+              <Button type="button" variant="outline" onClick={handleClose} disabled={isLoading} className="w-full sm:w-auto">
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                disabled={isLoading || (isEditing && !dirty)}
-                className="w-full sm:w-auto"
-              >
-                {isLoading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-                {isEditing ? "Save Changes" : "Create User"}
+              <Button type="submit" disabled={isLoading || isSubmitting || (isEditing && !dirty)} className="w-full sm:w-auto">
+                {(isLoading || isSubmitting) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {isEditing ? "Submit Changes" : "Create User"}
               </Button>
             </div>
           </Form>

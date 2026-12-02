@@ -9,7 +9,7 @@ import {
   StaffFilters as IStaffFilters,
   Staff,
   useDeleteStaff,
-  useStaffIDCard,
+  useStaffPrintableIDCard,
   useStaffList,
 } from "@/lib/api/staff";
 import { Download, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
@@ -18,6 +18,7 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { ROUTES } from "@/routes/constants";
 import { formatNumberWithCommas } from "@/lib/utils";
+import { getErrorMessage } from "@/lib/api/errors";
 import {
   fetchAllDataAndExport,
   type ColumnMapping,
@@ -52,6 +53,7 @@ const StaffDirectory = () => {
       present_rank: filters.present_rank,
       initial_rank: filters.initial_rank,
       level: filters.level,
+      posting_category: filters.posting_category,
       posting_state_id: filters.posting_state_id,
       prison: filters.prison,
       zone_id: filters.zone_id,
@@ -61,7 +63,7 @@ const StaffDirectory = () => {
     },
   );
 
-  const { data: idCardData } = useStaffIDCard(
+  const { data: idCardData } = useStaffPrintableIDCard(
     idCardServiceNo,
     showIDCard && !!idCardServiceNo,
   );
@@ -130,13 +132,13 @@ const StaffDirectory = () => {
 
     deleteStaff.mutate(selectedStaff.service_no, {
       onSuccess: () => {
-        toast.success("Staff deleted successfully");
+        // The record stays until approved; the delete hook already refreshes the list.
+        toast.success("Staff deletion submitted for approval");
         setIsDeleteModalOpen(false);
         setSelectedStaff(null);
-        refetch();
       },
       onError: (error) => {
-        toast.error(error?.message || "Failed to delete staff");
+        toast.error(getErrorMessage(error, "Failed to submit staff deletion"));
       },
     });
   };
@@ -276,6 +278,7 @@ const StaffDirectory = () => {
       present_rank: filters.present_rank,
       initial_rank: filters.initial_rank,
       level: filters.level?.toString(),
+      posting_category: filters.posting_category,
       posting_state_id:
         filters.posting_state_id != null
           ? String(filters.posting_state_id)
@@ -453,7 +456,12 @@ const StaffDirectory = () => {
         )}
 
         {/* Table */}
-        <div className="mb-4">
+        <div
+          className={`mb-4 transition-opacity ${
+            isFetching && !isLoading ? "opacity-60" : ""
+          }`}
+          aria-busy={isFetching}
+        >
           <StaffTable
             data={staffData}
             isLoading={isLoading}

@@ -32,16 +32,16 @@ export const dashboardQueryKeys = {
 };
 
 /**
- * Hook to fetch dashboard statistics
- * @param options - React Query options
+ * Hook to fetch dashboard statistics (admin dashboard only).
+ * Not polled: the figures are cached on the server for a few minutes, and the
+ * sidebar badge uses the change request counts instead.
  */
-export const useDashboardStats = (options?: { refetchInterval?: number }) => {
+export const useDashboardStats = (options?: { enabled?: boolean }) => {
   return useQuery({
     queryKey: dashboardQueryKeys.stats(),
     queryFn: () => dashboardService.getStats(),
-    staleTime: 1000 * 30, // 30 seconds - shorter for more responsive badge updates
-    refetchOnMount: true,
-    refetchOnWindowFocus: true,
+    staleTime: 1000 * 60, // 1 minute
+    refetchOnWindowFocus: false,
     ...options,
   });
 };

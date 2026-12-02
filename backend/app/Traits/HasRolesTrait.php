@@ -2,7 +2,9 @@
 
 namespace App\Traits;
 
+use App\Models\ModelHasRole;
 use App\Models\Role;
+use App\Services\PermissionResolver;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 
 trait HasRolesTrait
@@ -12,7 +14,7 @@ trait HasRolesTrait
      */
     public function roles(): MorphToMany
     {
-        return $this->morphToMany(Role::class, 'model', 'model_has_roles');
+        return $this->morphToMany(Role::class, 'model', 'model_has_roles')->using(ModelHasRole::class);
     }
 
     /**
@@ -33,36 +35,12 @@ trait HasRolesTrait
 
     /**
      * Get all permissions as a flat array of strings.
+     *
+     * @return list<string>
      */
     public function getAllPermissionsAttribute(): array
     {
-        return $this->roles->load('permissions')
-            ->pluck('permissions')
-            ->flatten()
-            ->pluck('name')
-            ->unique()
-            ->values()
-            ->toArray();
-    }
-
-    /**
-     * Get cached role IDs for the user.
-     * Use this instead of $user->roles to avoid DB hits.
-     */
-    public function getCachedRoleIds(): array
-    {
-        $key = "user_roles_{$this->id}_".get_class($this);
-
-        return \Illuminate\Support\Facades\Cache::rememberForever($key, function () {
-            // Reload relation to be safe, or just use $this->roles if loaded
-            return $this->roles()->pluck('id')->toArray();
-        });
-    }
-
-    public function flushRoleCache(): void
-    {
-        $key = "user_roles_{$this->id}_".get_class($this);
-        \Illuminate\Support\Facades\Cache::forget($key);
+        return app(PermissionResolver::class)->permissionNames($this);
     }
 
     /**
@@ -71,7 +49,8 @@ trait HasRolesTrait
     public function assignRole(int $roleId): void
     {
         $this->roles()->syncWithoutDetaching([$roleId]);
-        $this->flushRoleCache();
+        $this->unsetRelation('roles');
+        app(PermissionResolver::class)->flush();
     }
 
     /**
@@ -80,6 +59,7 @@ trait HasRolesTrait
     public function removeRole(int $roleId): void
     {
         $this->roles()->detach($roleId);
-        $this->flushRoleCache();
+        $this->unsetRelation('roles');
+        app(PermissionResolver::class)->flush();
     }
 }

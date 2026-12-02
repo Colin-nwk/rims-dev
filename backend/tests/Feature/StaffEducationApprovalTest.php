@@ -71,6 +71,8 @@ class StaffEducationApprovalTest extends TestCase
             'service_no' => 'EDU_TEST_02',
             'institution' => 'Old University',
             'type' => 'Bachelors',
+            'start_date' => '2015-01-01',
+            'end_date' => '2025-06-30',
         ]);
         $this->actingAs($user);
 
@@ -101,6 +103,47 @@ class StaffEducationApprovalTest extends TestCase
         // Verify education record was NOT updated yet
         $education->refresh();
         $this->assertEquals('Old University', $education->institution);
+    }
+
+    public function test_index_filters_by_staff_location_and_searches_staff_name(): void
+    {
+        $this->actingAs(User::factory()->create());
+        Gate::define('staff-education.view', fn () => true);
+
+        $state = \App\Models\State::factory()->create();
+        $statePosted = Staff::factory()->create([
+            'surname' => 'Okonkwo',
+            'posting_category' => 'state',
+            'posting_state_id' => $state->id,
+        ]);
+        $hqPosted = Staff::factory()->create([
+            'surname' => 'Balogun',
+            'posting_category' => 'headquarters',
+            'posting_state_id' => null,
+        ]);
+
+        $stateEducation = StaffEducation::factory()->create([
+            'service_no' => $statePosted->service_no,
+            'institution' => 'University of Lagos',
+        ]);
+        $hqEducation = StaffEducation::factory()->create([
+            'service_no' => $hqPosted->service_no,
+            'institution' => 'University of Ibadan',
+        ]);
+
+        $ids = fn (string $query) => collect($this->getJson("/api/v1/staff-education?{$query}")->assertOk()->json('data.data'))
+            ->pluck('id')
+            ->sort()
+            ->values()
+            ->all();
+
+        $this->assertSame([$stateEducation->id], $ids('posting_category=state'));
+        $this->assertSame([$stateEducation->id], $ids("posting_state_id={$state->id}"));
+        $this->assertSame([$hqEducation->id], $ids('posting_category=headquarters'));
+        $this->assertSame([$stateEducation->id], $ids('search=Okonkwo'));
+        $this->assertSame([$hqEducation->id], $ids('search=Ibadan'));
+        $this->assertSame([$hqEducation->id], $ids('search='.$hqPosted->service_no));
+        $this->assertSame([], $ids('search=NoSuchPerson'));
     }
 
     public function test_delete_does_not_require_approval(): void
@@ -312,6 +355,8 @@ class StaffEducationApprovalTest extends TestCase
         $education = StaffEducation::factory()->create([
             'service_no' => 'STAFF_SELF_02',
             'institution' => 'Original University',
+            'start_date' => '2020-01-01',
+            'end_date' => '2024-06-30',
         ]);
         $this->actingAs($staff, 'sanctum');
 

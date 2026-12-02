@@ -6,8 +6,9 @@ import {
   getStatusColor,
   getTypeColor,
   getModelName,
+  formatChangeRequestFieldLabel,
 } from "@/lib/api/change-requests/types";
-import { formatRelativeTime, formatFieldName } from "@/lib/utils";
+import { formatRelativeTime } from "@/lib/utils";
 
 interface RequestCardProps {
   request: ChangeRequest;
@@ -34,13 +35,17 @@ const getRequestDescription = (request: ChangeRequest): string => {
     return `New ${modelName} creation request`;
   }
 
+  if (request.type === "DELETE") {
+    return `Request to permanently delete this ${modelName}`;
+  }
+
   if (changedFields.length === 0) {
     return `${modelName} update request`;
   }
 
   const fieldNames = changedFields
     .slice(0, 10)
-    .map((key) => formatFieldName(key))
+    .map((key) => formatChangeRequestFieldLabel(key, request.model_type))
     .join(", ");
 
   const suffix =
@@ -85,7 +90,12 @@ export const RequestCard = ({ request, onViewDetails }: RequestCardProps) => {
 
         {/* Model Type Title */}
         <h3 className="text-base font-semibold text-slate-800 mb-1">
-          {modelName} {request.type === "CREATE" ? "Creation" : "Update"}
+          {modelName}{" "}
+          {request.type === "CREATE"
+            ? "Creation"
+            : request.type === "DELETE"
+              ? "Deletion"
+              : "Update"}
         </h3>
 
         {/* Description */}

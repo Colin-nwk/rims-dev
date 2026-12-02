@@ -10,17 +10,14 @@ class Permission extends Model
 
     protected static function booted()
     {
-        static::saved(function ($permission) {
-            \Illuminate\Support\Facades\Cache::forget('app.permissions');
-        });
+        $flush = fn () => app(\App\Services\PermissionResolver::class)->flush();
 
-        static::deleted(function ($permission) {
-            \Illuminate\Support\Facades\Cache::forget('app.permissions');
-        });
+        static::saved($flush);
+        static::deleted($flush);
     }
 
     public function roles()
     {
-        return $this->belongsToMany(Role::class);
+        return $this->belongsToMany(Role::class)->using(RolePermission::class);
     }
 }

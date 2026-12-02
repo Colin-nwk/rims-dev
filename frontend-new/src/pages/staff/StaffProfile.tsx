@@ -2,7 +2,6 @@ import { getFileUrl } from "@/lib/api";
 import { useStaffIDCard } from "@/lib/api/staff/staffService";
 import {
   Briefcase,
-  Calendar,
   CheckCircle,
   Hash,
   MapPin,
@@ -146,14 +145,6 @@ export default function StaffProfile() {
     .filter(Boolean)
     .join(" ");
 
-  const formattedDob = staff.dob
-    ? new Date(staff.dob).toLocaleDateString("en-GB", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      })
-    : null;
-
   return (
     <div className="min-h-screen px-4 py-8 bg-linear-to-br from-slate-50 to-slate-100 sm:py-12">
       <div className="max-w-3xl mx-auto">
@@ -244,11 +235,6 @@ export default function StaffProfile() {
               icon={Hash}
             />
             <InfoItem label="Gender" value={staff.sex} icon={User} />
-            <InfoItem
-              label="Date of Birth"
-              value={formattedDob}
-              icon={Calendar}
-            />
             <InfoItem
               label="Posting State"
               value={staff.posting_state_name}

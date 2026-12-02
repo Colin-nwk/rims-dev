@@ -3,17 +3,31 @@
 namespace Tests\Feature;
 
 use App\Models\Directorate;
-use App\Models\State;
 use App\Models\Staff;
+use App\Models\State;
 use App\Models\TrainingInstitute;
+use App\Models\User;
 use App\Models\WorkDistribution;
 use App\Services\DashboardService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Gate;
 use Tests\TestCase;
 
 class DashboardServiceTest extends TestCase
 {
     use RefreshDatabase;
+
+    /**
+     * Dashboard figures as seen by an administrator who can view staff.
+     *
+     * @return array<string, mixed>
+     */
+    private function statsForStaffViewer(): array
+    {
+        Gate::define('staff.view', fn () => true);
+
+        return app(DashboardService::class)->getStatsFor(User::factory()->create());
+    }
 
     public function test_get_stats_includes_work_distribution_directorate_and_training_school_breakdown(): void
     {
@@ -61,7 +75,7 @@ class DashboardServiceTest extends TestCase
             'status' => 1,
         ]);
 
-        $stats = app(DashboardService::class)->getStats();
+        $stats = $this->statsForStaffViewer();
 
         $this->assertArrayHasKey('staff_distributions', $stats);
         $this->assertSame([
@@ -87,7 +101,7 @@ class DashboardServiceTest extends TestCase
         State::factory()->create(['state' => 'Regional Headquarters']);
         State::factory()->create(['state' => 'State HQ Annex']);
 
-        $stats = app(DashboardService::class)->getStats();
+        $stats = $this->statsForStaffViewer();
 
         $this->assertSame(2, $stats['states']);
     }

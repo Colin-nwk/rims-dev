@@ -130,15 +130,18 @@ class StaffEducationService extends BaseService
     }
 
     /**
-     * Delete a file from storage
+     * Delete a file from storage once the surrounding transaction commits, so a rolled-back
+     * change never leaves a record pointing at a file that is already gone.
      */
-    protected function deleteFile(string $path): bool
+    protected function deleteFile(string $path): void
     {
-        if (Storage::disk('public')->exists($path)) {
-            return Storage::disk('public')->delete($path);
-        }
-
-        return false;
+        DB::afterCommit(function () use ($path): void {
+            try {
+                Storage::disk('public')->delete($path);
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        });
     }
 
     /**
