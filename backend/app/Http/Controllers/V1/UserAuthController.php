@@ -9,6 +9,7 @@ use App\Http\Requests\ResetPasswordRequest;
 use App\Models\User;
 use App\Notifications\PasswordResetNotification;
 use App\Traits\ApiResponseTrait;
+use App\Traits\IssuesAccessTokens;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -16,7 +17,7 @@ use Illuminate\Support\Facades\Password;
 
 class UserAuthController extends Controller
 {
-    use ApiResponseTrait;
+    use ApiResponseTrait, IssuesAccessTokens;
 
     public function login(Request $request)
     {
@@ -27,10 +28,7 @@ class UserAuthController extends Controller
 
         $user = User::where('email', $request->email)->first();
 
-        if (! $user || ! Hash::check($request->password, $user->password)) {
-            // Add a small delay to prevent timing attacks
-            usleep(random_int(100000, 300000)); // 100-300ms delay
-
+        if (! $this->passwordMatches($user, $request->password)) {
             return $this->errorResponse('Invalid login details', 422);
         }
 
@@ -38,16 +36,9 @@ class UserAuthController extends Controller
             return $this->errorResponse('Account is deactivated', 403);
         }
 
-        // Update last login timestamp
-        $user->update(['last_login' => now()]);
+        $this->recordSuccessfulLogin($user, $request->password);
 
-        $deviceName = $request->userAgent() ?? 'Unknown Device';
-        $tokenInstance = $user->createToken($deviceName);
-        $token = $tokenInstance->plainTextToken;
-
-        $tokenInstance->accessToken->forceFill([
-            'ip_address' => $request->ip(),
-        ])->save();
+        $token = $this->issueAccessToken($user, $request)->plainTextToken;
 
         return $this->successResponse([
             'access_token' => $token,

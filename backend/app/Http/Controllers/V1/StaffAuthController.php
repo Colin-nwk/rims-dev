@@ -8,6 +8,7 @@ use App\Http\Requests\StaffResetPasswordRequest;
 use App\Models\Staff;
 use App\Notifications\PasswordResetNotification;
 use App\Traits\ApiResponseTrait;
+use App\Traits\IssuesAccessTokens;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -17,7 +18,7 @@ use Illuminate\Support\Str;
 
 class StaffAuthController extends Controller
 {
-    use ApiResponseTrait;
+    use ApiResponseTrait, IssuesAccessTokens;
 
     public function login(Request $request)
     {
@@ -28,10 +29,7 @@ class StaffAuthController extends Controller
 
         $staff = Staff::where('service_no', $request->service_no)->first();
 
-        if (! $staff || ! Hash::check($request->password, $staff->password)) {
-            // Add a small delay to prevent timing attacks
-            usleep(random_int(100000, 300000)); // 100-300ms delay
-
+        if (! $this->passwordMatches($staff, $request->password)) {
             return $this->errorResponse('Invalid login details', 422);
         }
 
@@ -39,16 +37,9 @@ class StaffAuthController extends Controller
             return $this->errorResponse('Account is deactivated', 403);
         }
 
-        // Update last login timestamp
-        $staff->update(['last_login' => now()]);
+        $this->recordSuccessfulLogin($staff, $request->password);
 
-        $deviceName = $request->userAgent() ?? 'Unknown Device';
-        $tokenInstance = $staff->createToken($deviceName);
-        $token = $tokenInstance->plainTextToken;
-
-        $tokenInstance->accessToken->forceFill([
-            'ip_address' => $request->ip(),
-        ])->save();
+        $token = $this->issueAccessToken($staff, $request)->plainTextToken;
 
         return $this->successResponse([
             'access_token' => $token,
@@ -69,7 +60,7 @@ class StaffAuthController extends Controller
 
         $staff = Staff::where('service_no', $request->service_no)->first();
 
-        if (! $staff || ! Hash::check($request->password, $staff->password)) {
+        if (! $this->passwordMatches($staff, $request->password)) {
             return $this->errorResponse('Invalid login details', 422);
         }
 
@@ -81,15 +72,9 @@ class StaffAuthController extends Controller
             return $this->errorResponse('You are not posted to this state', 403);
         }
 
-        $staff->update(['last_login' => now()]);
+        $this->recordSuccessfulLogin($staff, $request->password);
 
-        $deviceName = $request->userAgent() ?? 'Unknown Device';
-        $tokenInstance = $staff->createToken($deviceName);
-        $token = $tokenInstance->plainTextToken;
-
-        $tokenInstance->accessToken->forceFill([
-            'ip_address' => $request->ip(),
-        ])->save();
+        $token = $this->issueAccessToken($staff, $request)->plainTextToken;
 
         return $this->successResponse([
             'access_token' => $token,
@@ -156,13 +141,7 @@ class StaffAuthController extends Controller
             'status' => 1,
         ]);
 
-        $deviceName = $request->userAgent() ?? 'Unknown Device';
-        $tokenInstance = $staff->createToken($deviceName);
-        $token = $tokenInstance->plainTextToken;
-
-        $tokenInstance->accessToken->forceFill([
-            'ip_address' => $request->ip(),
-        ])->save();
+        $token = $this->issueAccessToken($staff, $request)->plainTextToken;
 
         return $this->successResponse([
             'access_token' => $token,
