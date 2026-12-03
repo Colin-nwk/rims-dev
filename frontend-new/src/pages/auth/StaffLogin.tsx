@@ -167,15 +167,6 @@ export default function StaffLogin() {
                     Go to Public Complaint Portal
                   </Link>
                 </p>
-                <p className="text-xs text-slate-600 sm:text-sm">
-                  Administrator?{" "}
-                  <Link
-                    to="/admin-login"
-                    className="font-semibold transition-colors text-ncos-green-900 hover:text-gold-600 hover:underline"
-                  >
-                    Go to Admin Login
-                  </Link>
-                </p>
               </div>
             </Form>
           )}

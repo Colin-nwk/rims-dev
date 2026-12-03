@@ -51,6 +51,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Track Token Last Used
+    |--------------------------------------------------------------------------
+    |
+    | When on, Sanctum writes last_used_at to the token row on every request:
+    | one database write per API call. Nothing in RIMS reads it, so it is off.
+    |
+    */
+
+    'last_used_at' => (bool) env('SANCTUM_TRACK_LAST_USED_AT', false),
+
+    /*
+    |--------------------------------------------------------------------------
     | Token Prefix
     |--------------------------------------------------------------------------
     |
