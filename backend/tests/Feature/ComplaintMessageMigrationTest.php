@@ -60,6 +60,21 @@ class ComplaintMessageMigrationTest extends TestCase
         $this->assertEquals(0, $publicRow->is_system);
     }
 
+    public function test_repair_migration_restores_double_escaped_rich_text_safely(): void
+    {
+        $complaint = Complaint::factory()->create();
+        $escaped = $this->insertOldMessage($complaint, '&lt;p&gt;I&amp;nbsp;want&amp;nbsp;to update &lt;strong onclick=&quot;x()&quot;&gt;my&lt;/strong&gt; database.&lt;script&gt;alert(1)&lt;/script&gt;&lt;/p&gt;');
+        $typed = $this->insertOldMessage($complaint, 'Plain text &amp; thanks');
+
+        (require base_path('database/migrations/2026_12_03_100300_restore_rich_text_complaint_messages.php'))->up();
+
+        $this->assertSame(
+            '<p>I want to update <strong>my</strong> database.</p>',
+            DB::table('complaint_messages')->find($escaped)->content
+        );
+        $this->assertSame('Plain text &amp; thanks', DB::table('complaint_messages')->find($typed)->content);
+    }
+
     public function test_baseline_migration_marks_existing_messages_as_already_read(): void
     {
         $baselineMigration = require base_path('database/migrations/2026_12_03_100200_create_complaint_reads_table.php');
