@@ -1,19 +1,10 @@
-import React, {
-  useState,
-  useRef,
-  useEffect,
-  useMemo,
-  useCallback,
-} from "react";
+import React, { useMemo } from "react";
 import {
   useReactTable,
   getCoreRowModel,
-  getSortedRowModel,
   type ColumnDef,
+  type OnChangeFn,
   type SortingState,
-  type Table,
-  type Updater,
-  type RowSelectionState,
   flexRender,
 } from "@tanstack/react-table";
 import {
@@ -30,32 +21,8 @@ import {
   type StaffEducation,
   getEducationTypeColor,
   formatDateRange,
-  getCertificateViewUrl,
 } from "@/lib/api/staff-education";
-
-// Separate component for the select all checkbox
-const SelectAllCheckbox: React.FC<{ table: Table<StaffEducation> }> = ({
-  table,
-}) => {
-  const checkboxRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (checkboxRef.current) {
-      checkboxRef.current.indeterminate =
-        table.getIsSomeRowsSelected() && !table.getIsAllRowsSelected();
-    }
-  }, [table]);
-
-  return (
-    <input
-      ref={checkboxRef}
-      type="checkbox"
-      checked={table.getIsAllRowsSelected()}
-      onChange={table.getToggleAllRowsSelectedHandler()}
-      className="w-4 h-4 rounded border-slate-300 text-ncos-green-900 focus:ring-ncos-green-500"
-    />
-  );
-};
+import { CertificateButton } from "./CertificateButton";
 
 interface StaffQualificationsTableProps {
   data: StaffEducation[];
@@ -63,8 +30,9 @@ interface StaffQualificationsTableProps {
   onView?: (education: StaffEducation) => void;
   onEdit?: (education: StaffEducation) => void;
   onDelete?: (education: StaffEducation) => void;
-  selectedRows?: number[];
-  onSelectRows?: (ids: number[]) => void;
+  /** Server-side sort; column ids are the API's sort_by values. */
+  sorting: SortingState;
+  onSortingChange: OnChangeFn<SortingState>;
 }
 
 /**
@@ -73,50 +41,19 @@ interface StaffQualificationsTableProps {
  */
 export const StaffQualificationsTable: React.FC<
   StaffQualificationsTableProps
-> = ({ data, isLoading = false, onView, onEdit, onDelete, onSelectRows }) => {
-  const [sorting, setSorting] = useState<SortingState>([]);
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
-
-  // Handle row selection change and notify parent directly (no useEffect needed)
-  const handleRowSelectionChange = useCallback(
-    (updaterOrValue: Updater<RowSelectionState>) => {
-      setRowSelection((prev) => {
-        const newSelection =
-          typeof updaterOrValue === "function"
-            ? updaterOrValue(prev)
-            : updaterOrValue;
-
-        // Notify parent of selection change
-        if (onSelectRows) {
-          const selectedIds = Object.keys(newSelection)
-            .filter((key) => newSelection[key])
-            .map((id) => parseInt(id, 10));
-          onSelectRows(selectedIds);
-        }
-
-        return newSelection;
-      });
-    },
-    [onSelectRows],
-  );
+> = ({
+  data,
+  isLoading = false,
+  onView,
+  onEdit,
+  onDelete,
+  sorting,
+  onSortingChange,
+}) => {
+  "use no memo"; // useReactTable returns unstable functions
 
   const columns = useMemo<ColumnDef<StaffEducation>[]>(
     () => [
-      // Selection column
-      {
-        id: "select",
-        header: ({ table }) => <SelectAllCheckbox table={table} />,
-        cell: ({ row }) => (
-          <input
-            type="checkbox"
-            checked={row.getIsSelected()}
-            onChange={row.getToggleSelectedHandler()}
-            className="w-4 h-4 rounded border-slate-300 text-ncos-green-900 focus:ring-ncos-green-500"
-          />
-        ),
-        enableSorting: false,
-        size: 40,
-      },
       // Institution column
       {
         id: "institution",
@@ -157,7 +94,8 @@ export const StaffQualificationsTable: React.FC<
       },
       // Duration column
       {
-        id: "duration",
+        // Sorting by duration sorts by start date on the server
+        id: "start_date",
         header: "Duration",
         accessorKey: "start_date",
         cell: ({ row }) => (
@@ -190,15 +128,7 @@ export const StaffQualificationsTable: React.FC<
         accessorKey: "url",
         cell: ({ row }) =>
           row.original.url ? (
-            <a
-              href={getCertificateViewUrl(row.original.id)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-ncos-green-700 bg-ncos-green-50 hover:bg-ncos-green-100 rounded-lg transition-colors"
-            >
-              <Eye className="w-3.5 h-3.5" />
-              View
-            </a>
+            <CertificateButton path={row.original.url} />
           ) : (
             <span className="text-xs text-slate-400 italic">No document</span>
           ),
@@ -214,7 +144,7 @@ export const StaffQualificationsTable: React.FC<
             {onView && (
               <button
                 onClick={() => onView(row.original)}
-                className="p-1.5 text-slate-600 hover:text-ncos-green-600 hover:bg-ncos-green-50 rounded-lg transition-colors"
+                className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600 transition-colors"
                 title="View Details"
               >
                 <Eye className="w-4 h-4" />
@@ -223,7 +153,7 @@ export const StaffQualificationsTable: React.FC<
             {onEdit && (
               <button
                 onClick={() => onEdit(row.original)}
-                className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                className="p-1.5 rounded-lg hover:bg-amber-50 text-amber-600 transition-colors"
                 title="Edit"
               >
                 <Edit className="w-4 h-4" />
@@ -232,7 +162,7 @@ export const StaffQualificationsTable: React.FC<
             {onDelete && (
               <button
                 onClick={() => onDelete(row.original)}
-                className="p-1.5 text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                className="p-1.5 rounded-lg hover:bg-red-50 text-red-600 transition-colors"
                 title="Delete"
               >
                 <Trash2 className="w-4 h-4" />
@@ -250,15 +180,11 @@ export const StaffQualificationsTable: React.FC<
   const table = useReactTable({
     data,
     columns,
-    state: {
-      sorting,
-      rowSelection,
-    },
-    enableRowSelection: true,
-    onRowSelectionChange: handleRowSelectionChange,
-    onSortingChange: setSorting,
+    state: { sorting },
+    onSortingChange,
+    manualSorting: true,
+    enableMultiSort: false,
     getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     getRowId: (row) => row.id.toString(),
   });
 
@@ -304,8 +230,7 @@ export const StaffQualificationsTable: React.FC<
                 {headerGroup.headers.map((header) => (
                   <th
                     key={header.id}
-                    className="px-4 py-3.5 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider"
-                    style={{ width: header.getSize() }}
+                    className="px-4 py-3.5 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider whitespace-nowrap"
                   >
                     {header.isPlaceholder ? null : (
                       <div

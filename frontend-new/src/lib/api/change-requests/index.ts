@@ -3,6 +3,8 @@ export {
   changeRequestService,
   changeRequestQueryKeys,
   useChangeRequests,
+  useChangeRequestDetail,
+  hasChangeRequestDetails,
   useApproveRequest,
   useRejectRequest,
   useBulkApprove,
@@ -18,9 +20,15 @@ export type {
   RequestStatus,
   Requester,
   Approver,
+  ChangeRequestListFlags,
+  ChangeRequestSortColumn,
+  ChangeRequestStatusCounts,
+  ChangeRequestListResponse,
+  BulkActionResult,
 } from "./types";
 
 export {
+  CHANGE_REQUEST_SORTABLE,
   REQUEST_TYPES,
   REQUEST_STATUSES,
   getModelName,
@@ -28,6 +36,7 @@ export {
   getTypeColor,
   getIdentifier,
   formatChangeRequestFieldForDisplay,
+  formatChangeRequestFieldLabel,
 } from "./types";
 
 export { rejectRequestSchema, changeRequestFiltersSchema } from "./schemas";

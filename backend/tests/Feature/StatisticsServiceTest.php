@@ -2,8 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Models\Ranking;
 use App\Models\Staff;
 use App\Models\StaffDetail;
+use App\Models\StaffDocument;
+use App\Models\StaffEducation;
+use App\Models\Status;
 use App\Services\StatisticsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -30,7 +34,9 @@ class StatisticsServiceTest extends TestCase
         $this->assertArrayHasKey('gender', $result);
         $this->assertArrayHasKey('marital_status', $result);
         $this->assertArrayHasKey('state_of_origin', $result);
-        $this->assertArrayHasKey('assigned_state', $result);
+        $this->assertArrayHasKey('posting_state', $result);
+        $this->assertArrayHasKey('posting_category', $result);
+        $this->assertArrayNotHasKey('present_command', $result);
         $this->assertArrayHasKey('present_rank', $result);
         $this->assertArrayHasKey('level', $result);
         $this->assertArrayHasKey('department', $result);
@@ -276,17 +282,33 @@ class StatisticsServiceTest extends TestCase
         $this->assertEquals(1, $kanoStats['count']);
     }
 
-    public function test_assigned_state_stats_filters_by_department(): void
+    public function test_posting_state_stats_filters_by_department(): void
     {
-        Staff::factory()->create(['department' => 'Operations', 'assigned_state' => null]);
-        Staff::factory()->create(['department' => 'Operations', 'assigned_state' => null]);
-        Staff::factory()->create(['department' => 'Admin', 'assigned_state' => null]);
+        $state = \App\Models\State::factory()->create(['state' => 'Niger']);
+        Staff::factory()->count(2)->create(['department' => 'Operations', 'posting_state_id' => $state->id]);
+        Staff::factory()->create(['department' => 'Admin', 'posting_state_id' => $state->id]);
+        Staff::factory()->create(['department' => 'Operations', 'posting_state_id' => null]);
 
-        $result = $this->service->getAssignedStateStats(['department' => 'Operations']);
+        $result = $this->service->getPostingStateStats(['department' => 'Operations']);
 
-        $unassignedStats = collect($result)->firstWhere('label', 'Unassigned');
+        $this->assertEquals(2, collect($result)->firstWhere('label', 'Niger')['count']);
+        $this->assertNull(collect($result)->firstWhere('label', 'Unassigned'));
+    }
 
-        $this->assertEquals(2, $unassignedStats['count']);
+    public function test_posting_category_distribution_and_filter(): void
+    {
+        Staff::factory()->count(2)->create(['posting_category' => 'headquarters']);
+        Staff::factory()->create(['posting_category' => 'special_institute']);
+        Staff::factory()->create(['posting_category' => null]);
+
+        $result = collect($this->service->getPostingCategoryStats());
+
+        $this->assertEquals(2, $result->firstWhere('label', 'National Headquarters')['count']);
+        $this->assertEquals(1, $result->firstWhere('label', 'Special Institute')['count']);
+        $this->assertEquals(1, $result->firstWhere('label', 'Not Posted')['count']);
+
+        $this->assertEquals(2, collect($this->service->getGenderStats(['posting_category' => 'headquarters']))->sum('count'));
+        $this->assertEquals(1, collect($this->service->getGenderStats(['posting_category' => 'none']))->sum('count'));
     }
 
     public function test_filters_combine_across_all_parameters(): void
@@ -353,7 +375,7 @@ class StatisticsServiceTest extends TestCase
     public function test_prison_distribution(): void
     {
         $prison = \App\Models\Prison::factory()->create(['prison_name' => 'Test Prison']);
-        Staff::factory()->count(3)->create(['prison' => $prison->id]);
+        Staff::factory()->count(3)->create(['prison' => $prison->id, 'posting_category' => 'custodial_center']);
         Staff::factory()->count(2)->create(['prison' => null]);
 
         $result = $this->service->getPrisonStats();
@@ -415,8 +437,9 @@ class StatisticsServiceTest extends TestCase
 
         $result = $this->service->getRetirementEligibilityStats();
 
-        $eligibleStat = collect($result)->firstWhere('label', 'Eligible (57+ years)');
+        $eligibleStat = collect($result)->firstWhere('label', 'Eligible (57-58 years)');
         $this->assertGreaterThan(0, $eligibleStat['count']);
+        $this->assertEquals(6, collect($result)->sum('count'));
     }
 
     public function test_promotion_eligibility_distribution(): void
@@ -437,8 +460,8 @@ class StatisticsServiceTest extends TestCase
 
     public function test_zone_distribution(): void
     {
-        $state = \App\Models\State::factory()->create(['zone' => 'A']);
-        Staff::factory()->count(3)->create(['assigned_state' => $state->id]);
+        $zone = \App\Models\Zone::factory()->create(['zone' => 'A']);
+        Staff::factory()->count(3)->create(['zone_id' => $zone->id]);
 
         $result = $this->service->getZoneStats();
 
@@ -458,26 +481,26 @@ class StatisticsServiceTest extends TestCase
         $this->assertEquals(3, $total);
     }
 
-    public function test_initial_command_distribution(): void
-    {
-        $state = \App\Models\State::factory()->create(['state' => 'Lagos']);
-        Staff::factory()->count(3)->create(['initial_command' => $state->id]);
-
-        $result = $this->service->getInitialCommandStats();
-
-        $commandStat = collect($result)->firstWhere('label', 'Lagos');
-        $this->assertEquals(3, $commandStat['count']);
-    }
-
-    public function test_present_command_distribution(): void
+    public function test_posting_state_distribution(): void
     {
         $state = \App\Models\State::factory()->create(['state' => 'Abuja']);
-        Staff::factory()->count(3)->create(['present_command' => $state->id]);
+        Staff::factory()->count(3)->create(['posting_category' => 'state', 'posting_state_id' => $state->id]);
 
-        $result = $this->service->getPresentCommandStats();
+        $result = $this->service->getPostingStateStats();
 
-        $commandStat = collect($result)->firstWhere('label', 'Abuja');
-        $this->assertEquals(3, $commandStat['count']);
+        $stateStat = collect($result)->firstWhere('label', 'Abuja');
+        $this->assertEquals(3, $stateStat['count']);
+    }
+
+    public function test_legacy_assigned_state_filter_maps_to_posting_state(): void
+    {
+        $state = \App\Models\State::factory()->create(['state' => 'Kogi']);
+        Staff::factory()->count(2)->create(['posting_state_id' => $state->id, 'sex' => 'Male']);
+        Staff::factory()->create(['posting_state_id' => null, 'sex' => 'Male']);
+
+        $result = $this->service->getGenderStats(['assigned_state' => $state->id]);
+
+        $this->assertEquals(2, collect($result)->sum('count'));
     }
 
     public function test_level_distribution(): void
@@ -503,15 +526,114 @@ class StatisticsServiceTest extends TestCase
         $this->assertEquals(3, $deptStat['count']);
     }
 
-    public function test_staff_status_distribution(): void
+    public function test_staff_status_distribution_uses_the_statuses_lookup(): void
     {
-        Staff::factory()->count(3)->create(['status' => 1]);
-        Staff::factory()->count(2)->create(['status' => 0]);
+        $status = Status::query()->forceCreate(['name' => 'Suspension', 'status' => 1]);
+        Staff::factory()->count(3)->create(['staff_status_id' => $status->id]);
+        Staff::factory()->count(2)->create(['staff_status_id' => null]);
 
-        $result = $this->service->getStaffStatusStats();
+        $result = collect($this->service->getStaffStatusStats());
 
-        $statusStat = collect($result)->firstWhere('label', 1);
-        $this->assertEquals(3, $statusStat['count']);
+        $this->assertEquals(3, $result->firstWhere('label', 'Suspension')['count']);
+        $this->assertEquals(2, $result->firstWhere('label', 'No Status Set')['count']);
+    }
+
+    public function test_rank_distribution_shows_rank_titles_not_ids(): void
+    {
+        $ranking = Ranking::factory()->create(['title' => 'ASC II']);
+        Staff::factory()->count(2)->create(['present_rank' => $ranking->id, 'initial_rank' => $ranking->id]);
+
+        $this->assertSame('ASC II', $this->service->getRankStats()[0]['label']);
+        $this->assertSame('ASC II', $this->service->getInitialRankStats()[0]['label']);
+    }
+
+    public function test_under_18_age_filter_is_applied(): void
+    {
+        Staff::factory()->create(['dob' => now()->subYears(16)->toDateString()]);
+        Staff::factory()->count(2)->create(['dob' => now()->subYears(30)->toDateString()]);
+
+        $result = $this->service->getAll(['age_range' => 'under-18']);
+
+        $this->assertEquals(1, $result['overview']['total_staff']);
+    }
+
+    public function test_age_groups_are_a_list_in_age_order(): void
+    {
+        Staff::factory()->create(['dob' => now()->subYears(16)->toDateString()]);
+        Staff::factory()->create(['dob' => now()->subYears(62)->toDateString()]);
+        Staff::factory()->create(['dob' => now()->subYears(30)->toDateString()]);
+
+        $result = $this->service->getAgeGroupsStats();
+
+        $this->assertTrue(array_is_list($result));
+        $this->assertSame(['Under 18', '25-34', '60+'], array_column($result, 'label'));
+    }
+
+    public function test_retirement_buckets_add_up_to_the_staff_total(): void
+    {
+        Staff::factory()->create(['dob' => now()->subYears(58)->toDateString()]);
+        Staff::factory()->create(['dob' => now()->subYears(60)->toDateString()]);
+        Staff::factory()->create(['dob' => now()->subYears(40)->toDateString()]);
+        Staff::factory()->create(['dob' => null]);
+
+        $result = collect($this->service->getRetirementEligibilityStats());
+
+        $this->assertEquals(4, $result->sum('count'));
+        $this->assertEquals(1, $result->firstWhere('label', 'Eligible (57-58 years)')['count']);
+        $this->assertEquals(1, $result->firstWhere('label', 'Due in 1 Year (59+ years)')['count']);
+        $this->assertEquals(1, $result->firstWhere('label', 'No Date of Birth')['count']);
+    }
+
+    public function test_education_and_document_stats_respect_staff_filters(): void
+    {
+        $lagos = Staff::factory()->create(['state_of_origin' => 'Lagos']);
+        $kano = Staff::factory()->create(['state_of_origin' => 'Kano']);
+        StaffEducation::factory()->count(2)->create(['service_no' => $lagos->service_no]);
+        StaffEducation::factory()->count(3)->create(['service_no' => $kano->service_no]);
+        StaffDocument::factory()->create(['service_no' => $lagos->service_no]);
+        StaffDocument::factory()->count(4)->create(['service_no' => $kano->service_no]);
+
+        $filters = ['state_of_origin' => 'Lagos'];
+
+        $this->assertEquals(2, $this->service->getAll($filters)['overview']['education_records']);
+        $this->assertEquals(1, collect($this->service->getDocumentVerificationStats($filters))->sum('count'));
+    }
+
+    public function test_marital_status_filter_narrows_staff_totals(): void
+    {
+        $married = Staff::factory()->create();
+        $single = Staff::factory()->create();
+        StaffDetail::factory()->create(['service_no' => $married->service_no, 'marital_status' => 'Married']);
+        StaffDetail::factory()->create(['service_no' => $single->service_no, 'marital_status' => 'Single']);
+
+        $result = $this->service->getAll(['marital_status' => 'Married']);
+
+        $this->assertEquals(1, $result['overview']['total_staff']);
+    }
+
+    public function test_sections_return_only_their_tab(): void
+    {
+        Staff::factory()->count(2)->create();
+
+        $overview = $this->service->getSection('overview');
+        $this->assertArrayHasKey('appointment_summary', $overview);
+        $this->assertArrayNotHasKey('lga', $overview);
+
+        $this->assertSame(['present_rank', 'initial_rank'], array_keys($this->service->getSection('ranks')));
+        $this->assertSame(['document_verification', 'document_expiry'], array_keys($this->service->getSection('documents')));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->service->getSection('unknown');
+    }
+
+    public function test_saving_staff_refreshes_cached_statistics(): void
+    {
+        Staff::factory()->count(2)->create();
+        $this->assertEquals(2, $this->service->getAll()['overview']['total_staff']);
+
+        Staff::factory()->create();
+
+        $this->assertEquals(3, $this->service->getAll()['overview']['total_staff']);
     }
 
     public function test_get_all_includes_new_statistics(): void
@@ -541,8 +663,8 @@ class StatisticsServiceTest extends TestCase
     public function test_prison_stats_filters_by_department(): void
     {
         $prison = \App\Models\Prison::factory()->create(['prison_name' => 'Test Prison']);
-        Staff::factory()->create(['prison' => $prison->id, 'department' => 'Operations']);
-        Staff::factory()->create(['prison' => $prison->id, 'department' => 'Admin']);
+        Staff::factory()->create(['prison' => $prison->id, 'department' => 'Operations', 'posting_category' => 'custodial_center']);
+        Staff::factory()->create(['prison' => $prison->id, 'department' => 'Admin', 'posting_category' => 'custodial_center']);
 
         $result = $this->service->getPrisonStats(['department' => 'Operations']);
 

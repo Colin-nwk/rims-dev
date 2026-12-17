@@ -185,6 +185,11 @@ class StaffPostingTest extends TestCase
         $expected = [
             'service_no',
             'type',
+            'posting_category',
+            'zone_id',
+            'state_id',
+            'prison_id',
+            'training_institute_id',
             'station_name',
             'station_location',
             'start_date',

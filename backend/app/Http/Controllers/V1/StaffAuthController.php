@@ -8,15 +8,17 @@ use App\Http\Requests\StaffResetPasswordRequest;
 use App\Models\Staff;
 use App\Notifications\PasswordResetNotification;
 use App\Traits\ApiResponseTrait;
+use App\Traits\IssuesAccessTokens;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
 class StaffAuthController extends Controller
 {
-    use ApiResponseTrait;
+    use ApiResponseTrait, IssuesAccessTokens;
 
     public function login(Request $request)
     {
@@ -27,10 +29,7 @@ class StaffAuthController extends Controller
 
         $staff = Staff::where('service_no', $request->service_no)->first();
 
-        if (! $staff || ! Hash::check($request->password, $staff->password)) {
-            // Add a small delay to prevent timing attacks
-            usleep(random_int(100000, 300000)); // 100-300ms delay
-
+        if (! $this->passwordMatches($staff, $request->password)) {
             return $this->errorResponse('Invalid login details', 422);
         }
 
@@ -38,16 +37,9 @@ class StaffAuthController extends Controller
             return $this->errorResponse('Account is deactivated', 403);
         }
 
-        // Update last login timestamp
-        $staff->update(['last_login' => now()]);
+        $this->recordSuccessfulLogin($staff, $request->password);
 
-        $deviceName = $request->userAgent() ?? 'Unknown Device';
-        $tokenInstance = $staff->createToken($deviceName);
-        $token = $tokenInstance->plainTextToken;
-
-        $tokenInstance->accessToken->forceFill([
-            'ip_address' => $request->ip(),
-        ])->save();
+        $token = $this->issueAccessToken($staff, $request)->plainTextToken;
 
         return $this->successResponse([
             'access_token' => $token,
@@ -68,7 +60,7 @@ class StaffAuthController extends Controller
 
         $staff = Staff::where('service_no', $request->service_no)->first();
 
-        if (! $staff || ! Hash::check($request->password, $staff->password)) {
+        if (! $this->passwordMatches($staff, $request->password)) {
             return $this->errorResponse('Invalid login details', 422);
         }
 
@@ -76,19 +68,13 @@ class StaffAuthController extends Controller
             return $this->errorResponse('Account is deactivated', 403);
         }
 
-        if ($staff->assigned_state != $request->state) {
-            return $this->errorResponse('You are not assigned to this state', 403);
+        if (! $staff->posting_state_id || $staff->posting_state_id != $request->state) {
+            return $this->errorResponse('You are not posted to this state', 403);
         }
 
-        $staff->update(['last_login' => now()]);
+        $this->recordSuccessfulLogin($staff, $request->password);
 
-        $deviceName = $request->userAgent() ?? 'Unknown Device';
-        $tokenInstance = $staff->createToken($deviceName);
-        $token = $tokenInstance->plainTextToken;
-
-        $tokenInstance->accessToken->forceFill([
-            'ip_address' => $request->ip(),
-        ])->save();
+        $token = $this->issueAccessToken($staff, $request)->plainTextToken;
 
         return $this->successResponse([
             'access_token' => $token,
@@ -113,7 +99,12 @@ class StaffAuthController extends Controller
             ->first();
 
         if (! $staff) {
-            return $this->errorResponse('Service number, IPPIS and name do not match.', 404);
+            return $this->errorResponse('Service number, file number and IPPIS do not match our records.', 404);
+        }
+
+        // Most migrated staff already have a password: say so now instead of failing at step 2.
+        if ($staff->password) {
+            return $this->errorResponse('This account is already set up. Sign in with your service number and password, or use "Forgot password" if you no longer have it.', 409);
         }
 
         return $this->successResponse([
@@ -129,7 +120,7 @@ class StaffAuthController extends Controller
             'service_no' => 'required|string|exists:staff,service_no',
             'file_no' => 'required|string',
             'ippis' => 'required|string',
-            'password' => 'required|string|min:8|confirmed',
+            'password' => 'required|string|min:5|confirmed',
         ]);
 
         $staff = Staff::where('service_no', $request->service_no)
@@ -142,7 +133,7 @@ class StaffAuthController extends Controller
         }
 
         if ($staff->password) {
-            return $this->errorResponse('Password already set. Please use login or reset password.', 400);
+            return $this->errorResponse('This account is already set up. Sign in with your service number and password, or use "Forgot password" if you no longer have it.', 409);
         }
 
         $staff->update([
@@ -150,13 +141,7 @@ class StaffAuthController extends Controller
             'status' => 1,
         ]);
 
-        $deviceName = $request->userAgent() ?? 'Unknown Device';
-        $tokenInstance = $staff->createToken($deviceName);
-        $token = $tokenInstance->plainTextToken;
-
-        $tokenInstance->accessToken->forceFill([
-            'ip_address' => $request->ip(),
-        ])->save();
+        $token = $this->issueAccessToken($staff, $request)->plainTextToken;
 
         return $this->successResponse([
             'access_token' => $token,
@@ -175,7 +160,8 @@ class StaffAuthController extends Controller
             return $this->errorResponse('No email address is set for this staff account.', 422);
         }
 
-        if ($staff && $staff->email === $request->email) {
+        // Emails are case-insensitive and often typed with stray spaces.
+        if ($staff && strcasecmp(trim((string) $staff->email), trim((string) $request->email)) === 0) {
             $token = Str::random(64);
             DB::table('staff_password_reset_tokens')->updateOrInsert(
                 ['email' => $staff->email],
@@ -208,9 +194,12 @@ class StaffAuthController extends Controller
             ->where('email', $staff->email)
             ->first();
 
+        // Note: now()->diffInMinutes($past) is negative on Carbon 3, so compare the expiry time instead.
         $tokenValid = $resetRecord
             && Hash::check($request->token, $resetRecord->token)
-            && now()->diffInMinutes($resetRecord->created_at) <= config('auth.passwords.staff.expire', 60);
+            && Carbon::parse($resetRecord->created_at)
+                ->addMinutes((int) config('auth.passwords.staff.expire', 60))
+                ->isFuture();
 
         if (! $tokenValid) {
             return $this->errorResponse('This password reset token is invalid or has expired.', 422);
@@ -234,7 +223,7 @@ class StaffAuthController extends Controller
     {
         $request->validate([
             'current_password' => 'required|string',
-            'password' => 'required|string|min:8|confirmed',
+            'password' => 'required|string|min:5|confirmed',
         ]);
 
         $staff = $request->user();

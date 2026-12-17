@@ -1,240 +1,63 @@
-import React, { useState } from "react";
-import {
-  useReactTable,
-  getCoreRowModel,
-  getSortedRowModel,
-  getFilteredRowModel,
-  type ColumnDef,
-  type SortingState,
-  flexRender,
-} from "@tanstack/react-table";
-import { type Role, getScopeDescription } from "@/lib/api/roles";
-import {
-  ChevronUp,
-  ChevronDown,
-  ChevronsUpDown,
-  Edit,
-  Trash2,
-  Shield,
-  Globe,
-  MapPin,
-} from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { ChevronDown, ChevronsUpDown, ChevronUp, Edit, Globe, Lock, MapPin, Shield, Trash2, Users } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { type Role, SUPER_ADMIN_SLUG, getScopeDescription, roleHolderCount } from "@/lib/api/roles";
 
 interface RolesTableProps {
   data: Role[];
   isLoading?: boolean;
+  /** Omit a handler to hide that action (for example without the permission). */
   onEdit?: (role: Role) => void;
   onDelete?: (role: Role) => void;
   onManagePermissions?: (role: Role) => void;
 }
 
-export const RolesTable: React.FC<RolesTableProps> = ({
-  data,
-  isLoading = false,
-  onEdit,
-  onDelete,
-  onManagePermissions,
-}) => {
-  "use no memo";
+type SortKey = "name" | "holders";
 
-  const [sorting, setSorting] = useState<SortingState>([]);
+const thClass = "px-4 py-3 text-xs font-medium tracking-wider text-left uppercase text-slate-700 whitespace-nowrap";
+const tdClass = "px-4 py-3 whitespace-nowrap";
+const iconButton = "p-1.5 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ncos-green-500";
 
-  const columns: ColumnDef<Role>[] = [
-    {
-      accessorKey: "name",
-      header: "Role",
-      cell: ({ row }) => (
-        <div className="flex flex-col gap-1">
-          <span className="font-semibold text-slate-900">
-            {row.original.name}
-          </span>
-          <span className="text-xs font-mono text-slate-500">
-            {row.original.slug}
-          </span>
-        </div>
-      ),
-    },
-    {
-      id: "scope",
-      header: "Scope",
-      cell: ({ row }) => {
-        const role = row.original;
-        const isScopeless = role.scopeless;
+function SortIcon({ active, direction }: { active: boolean; direction: "asc" | "desc" }) {
+  if (!active) return <ChevronsUpDown className="h-4 w-4" />;
+  return direction === "asc" ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />;
+}
 
-        return (
-          <div className="flex items-center gap-2">
-            {isScopeless ? (
-              <div className="flex items-center gap-1.5 px-2 py-1 bg-purple-100 text-purple-800 rounded-full text-xs font-medium">
-                <Globe className="w-3 h-3" />
-                Full Access
-              </div>
-            ) : (
-              <div className="flex items-center gap-1.5 text-sm text-slate-600">
-                <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                <span className="truncate max-w-[200px]" title={getScopeDescription(role)}>
-                  {getScopeDescription(role)}
-                </span>
-              </div>
-            )}
-          </div>
-        );
-      },
-    },
-    {
-      accessorKey: "permissions",
-      header: "Permissions",
-      cell: ({ row }) => {
-        const permissions = row.original.permissions || [];
-        const displayCount = Math.min(permissions.length, 3);
-        const remaining = permissions.length - displayCount;
+export const RolesTable: React.FC<RolesTableProps> = ({ data, isLoading = false, onEdit, onDelete, onManagePermissions }) => {
+  const [sort, setSort] = useState<{ key: SortKey; direction: "asc" | "desc" }>({ key: "name", direction: "asc" });
 
-        return (
-          <div className="flex flex-wrap items-center gap-1">
-            {permissions.length === 0 ? (
-              <span className="text-xs text-slate-400 italic">
-                No permissions
-              </span>
-            ) : (
-              <>
-                {permissions.slice(0, displayCount).map((perm) => (
-                  <span
-                    key={perm.id}
-                    className="px-2 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-600 rounded-full"
-                    title={perm.description || perm.name}
-                  >
-                    {perm.name}
-                  </span>
-                ))}
-                {remaining > 0 && (
-                  <span className="px-2 py-0.5 text-[10px] font-medium bg-ncos-green-100 text-ncos-green-800 rounded-full">
-                    +{remaining} more
-                  </span>
-                )}
-              </>
-            )}
-          </div>
-        );
-      },
-      enableSorting: false,
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      cell: ({ row }) => (
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => onManagePermissions?.(row.original)}
-            className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600 transition-colors"
-            title="Manage Permissions"
-          >
-            <Shield className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => onEdit?.(row.original)}
-            className="p-1.5 rounded-lg hover:bg-amber-50 text-amber-600 transition-colors"
-            title="Edit Role"
-          >
-            <Edit className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => onDelete?.(row.original)}
-            className="p-1.5 rounded-lg hover:bg-red-50 text-red-600 transition-colors"
-            title="Delete Role"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        </div>
-      ),
-      enableSorting: false,
-    },
-  ];
-
-  const table = useReactTable({
-    data,
-    columns,
-    state: {
-      sorting,
-    },
-    onSortingChange: setSorting,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getRowId: (row) => String(row.id),
-  });
-
-  if (isLoading) {
-    return (
-      <div className="overflow-hidden bg-white border rounded-lg shadow-sm border-slate-200">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="border-b bg-slate-50 border-slate-200">
-              <tr>
-                <th className="px-4 py-3 text-left">
-                  <div className="w-20 h-3 rounded bg-slate-300 animate-pulse" />
-                </th>
-                <th className="px-4 py-3 text-left">
-                  <div className="w-16 h-3 rounded bg-slate-300 animate-pulse" />
-                </th>
-                <th className="px-4 py-3 text-left">
-                  <div className="w-24 h-3 rounded bg-slate-300 animate-pulse" />
-                </th>
-                <th className="px-4 py-3 text-left">
-                  <div className="w-16 h-3 rounded bg-slate-300 animate-pulse" />
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {[...Array(5)].map((_, rowIndex) => (
-                <tr
-                  key={rowIndex}
-                  className="animate-pulse"
-                  style={{ animationDelay: `${rowIndex * 75}ms` }}
-                >
-                  <td className="px-4 py-4">
-                    <div className="space-y-2">
-                      <div className="w-32 h-4 rounded bg-slate-200" />
-                      <div className="w-24 h-3 rounded bg-slate-100" />
-                    </div>
-                  </td>
-                  <td className="px-4 py-4">
-                    <div className="w-24 h-6 rounded-full bg-purple-100/70" />
-                  </td>
-                  <td className="px-4 py-4">
-                    <div className="flex gap-1">
-                      <div className="w-16 h-5 rounded-full bg-slate-100" />
-                      <div className="w-16 h-5 rounded-full bg-slate-100" />
-                    </div>
-                  </td>
-                  <td className="px-4 py-4">
-                    <div className="flex items-center gap-1.5">
-                      <div className="rounded-lg w-7 h-7 bg-emerald-50" />
-                      <div className="rounded-lg w-7 h-7 bg-amber-50" />
-                      <div className="rounded-lg w-7 h-7 bg-red-50" />
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+  // All roles are on one page, so sorting here covers the whole list.
+  const rows = useMemo(() => {
+    const sorted = [...data].sort((left, right) =>
+      sort.key === "name" ? left.name.localeCompare(right.name) : roleHolderCount(left) - roleHolderCount(right),
     );
-  }
+    return sort.direction === "asc" ? sorted : sorted.reverse();
+  }, [data, sort]);
 
-  if (data.length === 0) {
+  const toggleSort = (key: SortKey) =>
+    setSort((current) => ({ key, direction: current.key === key && current.direction === "asc" ? "desc" : "asc" }));
+
+  const sortHeader = (key: SortKey, label: string) => (
+    <th scope="col" className={thClass} aria-sort={sort.key === key ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}>
+      <button type="button" onClick={() => toggleSort(key)} className="inline-flex items-center gap-2 uppercase tracking-wider hover:text-ncos-green-700">
+        {label}
+        <span className="text-slate-400">
+          <SortIcon active={sort.key === key} direction={sort.direction} />
+        </span>
+      </button>
+    </th>
+  );
+
+  if (!isLoading && data.length === 0) {
     return (
-      <div className="p-12 text-center border rounded-lg border-slate-200 bg-white">
+      <div className="rounded-lg border border-slate-200 bg-white p-12 text-center">
         <div className="flex flex-col items-center gap-3">
-          <div className="flex items-center justify-center w-16 h-16 rounded-full bg-slate-100">
-            <Shield className="w-8 h-8 text-slate-400" />
+          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-slate-100">
+            <Shield className="h-8 w-8 text-slate-400" />
           </div>
           <div>
-            <h3 className="mb-1 text-lg font-medium text-slate-900">
-              No roles found
-            </h3>
-            <p className="text-sm text-slate-500">
-              Create your first role to get started
-            </p>
+            <h3 className="mb-1 text-lg font-medium text-slate-900">No roles found</h3>
+            <p className="text-sm text-slate-500">Try a different search, or create a role</p>
           </div>
         </div>
       </div>
@@ -242,59 +65,122 @@ export const RolesTable: React.FC<RolesTableProps> = ({
   }
 
   return (
-    <div className="overflow-hidden bg-white border rounded-lg shadow-sm border-slate-200">
+    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
       <div className="overflow-x-auto">
         <table className="w-full">
-          <thead className="border-b bg-slate-50 border-slate-200">
-            {table.getHeaderGroups().map((headerGroup) => (
-              <tr key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
-                  <th
-                    key={header.id}
-                    className="px-4 py-3 text-xs font-medium tracking-wider text-left uppercase text-slate-700 whitespace-nowrap"
-                  >
-                    {header.isPlaceholder ? null : (
-                      <div
-                        className={`flex items-center gap-2 ${
-                          header.column.getCanSort()
-                            ? "cursor-pointer select-none"
-                            : ""
-                        }`}
-                        onClick={header.column.getToggleSortingHandler()}
-                      >
-                        {flexRender(
-                          header.column.columnDef.header,
-                          header.getContext(),
-                        )}
-                        {header.column.getCanSort() && (
-                          <span className="text-slate-400">
-                            {header.column.getIsSorted() === "asc" ? (
-                              <ChevronUp className="w-4 h-4" />
-                            ) : header.column.getIsSorted() === "desc" ? (
-                              <ChevronDown className="w-4 h-4" />
-                            ) : (
-                              <ChevronsUpDown className="w-4 h-4" />
-                            )}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </th>
-                ))}
-              </tr>
-            ))}
+          <thead className="border-b border-slate-200 bg-slate-50">
+            <tr>
+              {sortHeader("name", "Role")}
+              <th scope="col" className={thClass}>Scope</th>
+              {sortHeader("holders", "Holders")}
+              <th scope="col" className={thClass}>Permissions</th>
+              <th scope="col" className={cn(thClass, "text-right")}>Actions</th>
+            </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
-            {table.getRowModel().rows.map((row) => (
-              <tr key={row.id} className="transition-colors hover:bg-slate-50">
-                {row.getVisibleCells().map((cell) => (
-                  <td key={cell.id} className="px-4 py-3">
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+          {isLoading ? (
+            <tbody className="divide-y divide-slate-100">
+              {[...Array(5)].map((_, rowIndex) => (
+                <tr key={rowIndex} className="animate-pulse" style={{ animationDelay: `${rowIndex * 75}ms` }}>
+                  <td className={tdClass}>
+                    <div className="space-y-2">
+                      <div className="h-4 w-32 rounded bg-slate-200" />
+                      <div className="h-3 w-24 rounded bg-slate-100" />
+                    </div>
                   </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
+                  <td className={tdClass}><div className="h-6 w-28 rounded-full bg-purple-100/70" /></td>
+                  <td className={tdClass}><div className="h-4 w-10 rounded bg-slate-200" /></td>
+                  <td className={tdClass}><div className="h-5 w-40 rounded-full bg-slate-100" /></td>
+                  <td className={tdClass}><div className="ml-auto h-7 w-24 rounded-lg bg-slate-100" /></td>
+                </tr>
+              ))}
+            </tbody>
+          ) : (
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {rows.map((role) => {
+                const isSystemRole = role.slug === SUPER_ADMIN_SLUG;
+                const permissions = role.permissions ?? [];
+                const holders = roleHolderCount(role);
+                return (
+                  <tr key={role.id} className="transition-colors hover:bg-slate-50">
+                    <td className={tdClass}>
+                      <div className="flex flex-col gap-1">
+                        <span className="flex items-center gap-2 font-semibold text-slate-900">
+                          {role.name}
+                          {isSystemRole ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-600" title="Managed by the system">
+                              <Lock className="h-3 w-3" />
+                              System
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="font-mono text-xs text-slate-500">{role.slug}</span>
+                      </div>
+                    </td>
+                    <td className={tdClass}>
+                      {role.scopeless ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-purple-100 px-2.5 py-0.5 text-xs font-medium text-purple-800">
+                          <Globe className="h-3 w-3" />
+                          Full Access
+                        </span>
+                      ) : (
+                        <span className="flex items-center gap-1.5 text-slate-600" title={getScopeDescription(role)}>
+                          <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="max-w-[220px] truncate">{getScopeDescription(role)}</span>
+                        </span>
+                      )}
+                    </td>
+                    <td className={tdClass}>
+                      <span className="inline-flex items-center gap-1.5 text-slate-700" title={`${role.users_count ?? 0} admin, ${role.staff_count ?? 0} staff`}>
+                        <Users className="h-3.5 w-3.5 text-slate-400" />
+                        {holders}
+                      </span>
+                    </td>
+                    <td className={tdClass}>
+                      {permissions.length === 0 ? (
+                        <span className="text-xs italic text-slate-400">No permissions</span>
+                      ) : (
+                        <div className="flex items-center gap-1" title={permissions.map((perm) => perm.name).join(", ")}>
+                          {permissions.slice(0, 3).map((perm) => (
+                            <span key={perm.id} className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                              {perm.name}
+                            </span>
+                          ))}
+                          {permissions.length > 3 ? (
+                            <span className="rounded-full bg-ncos-green-100 px-2 py-0.5 text-[10px] font-medium text-ncos-green-800">
+                              +{permissions.length - 3} more
+                            </span>
+                          ) : null}
+                        </div>
+                      )}
+                    </td>
+                    <td className={cn(tdClass, "text-right")}>
+                      {isSystemRole ? (
+                        <span className="text-xs text-slate-400">Managed by the system</span>
+                      ) : (
+                        <div className="inline-flex items-center gap-1">
+                          {onManagePermissions ? (
+                            <button type="button" onClick={() => onManagePermissions(role)} className={cn(iconButton, "text-emerald-600 hover:bg-emerald-50")} title="Manage permissions" aria-label={`Manage permissions for ${role.name}`}>
+                              <Shield className="h-4 w-4" />
+                            </button>
+                          ) : null}
+                          {onEdit ? (
+                            <button type="button" onClick={() => onEdit(role)} className={cn(iconButton, "text-amber-600 hover:bg-amber-50")} title="Edit role" aria-label={`Edit ${role.name}`}>
+                              <Edit className="h-4 w-4" />
+                            </button>
+                          ) : null}
+                          {onDelete ? (
+                            <button type="button" onClick={() => onDelete(role)} className={cn(iconButton, "text-red-600 hover:bg-red-50")} title="Delete role" aria-label={`Delete ${role.name}`}>
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          ) : null}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          )}
         </table>
       </div>
     </div>

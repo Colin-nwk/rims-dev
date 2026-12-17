@@ -13,9 +13,9 @@ import {
   type StaffEducation,
   getEducationTypeColor,
   formatDateRange,
-  getCertificateViewUrl,
 } from "@/lib/api/staff-education";
-import { getFileUrl } from "@/lib/api";
+import { CertificateButton } from "./CertificateButton";
+import { getPhotoThumbUrl } from "@/lib/api/apiClient";
 
 interface QualificationViewModalProps {
   isOpen: boolean;
@@ -51,7 +51,13 @@ export const QualificationViewModal: React.FC<QualificationViewModalProps> = ({
             <div className="flex items-start gap-3 sm:gap-4">
               {education.staff.photo ? (
                 <img
-                  src={getFileUrl(education.staff.photo)}
+                  src={getPhotoThumbUrl(
+                    education.staff.photo,
+                    education.staff.updated_at,
+                    128,
+                  )}
+                  loading="lazy"
+                  decoding="async"
                   alt={`${education.staff.surname} ${education.staff.first_name}`}
                   className="w-12 h-12 sm:w-16 sm:h-16 rounded-full object-cover border-3 border-white shadow-md shrink-0"
                   onError={(e) => {
@@ -65,8 +71,8 @@ export const QualificationViewModal: React.FC<QualificationViewModalProps> = ({
               <div
                 className={`w-12 h-12 sm:w-16 sm:h-16 rounded-full bg-ncos-green-600 text-white flex items-center justify-center font-bold text-base sm:text-lg border-3 border-white shadow-md shrink-0 ${education.staff.photo ? "hidden" : ""}`}
               >
-                {education.staff.surname[0]}
-                {education.staff.first_name[0]}
+                {education.staff.surname?.[0]}
+                {education.staff.first_name?.[0]}
               </div>
               <div className="flex-1 min-w-0">
                 <h4 className="text-base sm:text-lg font-bold text-slate-900 mb-1 wrap-break-word">
@@ -180,12 +186,7 @@ export const QualificationViewModal: React.FC<QualificationViewModalProps> = ({
               <FileText className="w-4 h-4" />
               Certificate/Document
             </h3>
-            <a
-              href={getCertificateViewUrl(education.id)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-3 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 hover:border-ncos-green-500 transition-colors group w-full"
-            >
+            <CertificateButton path={education.url} className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-3 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 hover:border-ncos-green-500 transition-colors group w-full">
               <FileText className="w-5 h-5 text-slate-400 group-hover:text-ncos-green-600 shrink-0" />
               <div className="flex-1 text-left min-w-0">
                 <p className="text-sm font-medium text-slate-900">
@@ -194,7 +195,7 @@ export const QualificationViewModal: React.FC<QualificationViewModalProps> = ({
                 <p className="text-xs text-slate-500">Opens in new tab</p>
               </div>
               <Eye className="w-4 h-4 text-slate-400 group-hover:text-ncos-green-600 shrink-0" />
-            </a>
+            </CertificateButton>
           </div>
         )}
 

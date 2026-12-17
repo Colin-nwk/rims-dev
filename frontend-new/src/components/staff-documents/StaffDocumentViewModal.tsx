@@ -4,6 +4,7 @@ import {
   Download,
   Eye,
   FileText,
+  Loader2,
   ShieldCheck,
   User,
   XCircle,
@@ -16,7 +17,7 @@ import {
   getStaffDocumentStatusStyle,
   getStaffDocumentTypeLabel,
 } from "@/lib/api/staff-documents";
-import { getFileUrl } from "@/lib/api";
+import { getPhotoThumbUrl } from "@/lib/api/apiClient";
 
 interface StaffDocumentViewModalProps {
   isOpen: boolean;
@@ -24,6 +25,8 @@ interface StaffDocumentViewModalProps {
   document: StaffDocument | null;
   onViewFile?: (document: StaffDocument) => void;
   onDownloadFile?: (document: StaffDocument) => void;
+  isViewFilePending?: boolean;
+  isDownloadFilePending?: boolean;
 }
 
 function formatDate(value?: string | null): string {
@@ -50,6 +53,8 @@ export function StaffDocumentViewModal({
   document,
   onViewFile,
   onDownloadFile,
+  isViewFilePending = false,
+  isDownloadFilePending = false,
 }: StaffDocumentViewModalProps) {
   if (!document) return null;
 
@@ -71,8 +76,14 @@ export function StaffDocumentViewModal({
             <div className="flex items-start gap-3 sm:gap-4">
               {document.staff.photo ? (
                 <img
-                  src={getFileUrl(document.staff.photo)}
+                  src={getPhotoThumbUrl(
+                    document.staff.photo,
+                    document.staff.updated_at,
+                    128,
+                  )}
                   alt={`${document.staff.surname} ${document.staff.first_name}`}
+                  loading="lazy"
+                  decoding="async"
                   className="w-12 h-12 sm:w-16 sm:h-16 rounded-full object-cover border-3 border-white shadow-md shrink-0"
                   onError={(event) => {
                     event.currentTarget.style.display = "none";
@@ -218,19 +229,29 @@ export function StaffDocumentViewModal({
               type="button"
               variant="outline"
               onClick={() => onViewFile?.(document)}
+              disabled={isViewFilePending}
               className="flex-1"
             >
-              <Eye className="w-4 h-4 mr-2" />
-              View File
+              {isViewFilePending ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Eye className="w-4 h-4 mr-2" />
+              )}
+              {isViewFilePending ? "Opening..." : "View File"}
             </Button>
             <Button
               type="button"
               variant="outline"
               onClick={() => onDownloadFile?.(document)}
+              disabled={isDownloadFilePending}
               className="flex-1"
             >
-              <Download className="w-4 h-4 mr-2" />
-              Download
+              {isDownloadFilePending ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4 mr-2" />
+              )}
+              {isDownloadFilePending ? "Downloading..." : "Download"}
             </Button>
           </div>
         </div>

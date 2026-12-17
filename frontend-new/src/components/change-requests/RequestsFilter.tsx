@@ -1,4 +1,7 @@
-import { Search, X, Filter } from "lucide-react";
+import { Filter } from "lucide-react";
+import { SearchField } from "@/components/ui/SearchField";
+import { FilterActions } from "@/components/ui/FilterActions";
+import { useDraftFilters } from "@/hooks/useDraftFilters";
 import { REQUEST_TYPES } from "@/lib/api/change-requests/types";
 
 interface RequestsFilterProps {
@@ -9,6 +12,11 @@ interface RequestsFilterProps {
   onClear: () => void;
 }
 
+interface RequestFilterValues {
+  search?: string;
+  type?: string;
+}
+
 export const RequestsFilter = ({
   searchQuery,
   onSearchChange,
@@ -16,49 +24,79 @@ export const RequestsFilter = ({
   onTypeFilterChange,
   onClear,
 }: RequestsFilterProps) => {
-  const hasFilters = searchQuery || typeFilter;
+  const applied: RequestFilterValues = {
+    search: searchQuery || undefined,
+    type: typeFilter || undefined,
+  };
+  const hasFilters = !!(searchQuery || typeFilter);
+
+  // Edits stay in a draft until the user clicks Search
+  const { draft, setDraft, submit, hasPendingChanges } = useDraftFilters(
+    applied,
+    (next) => {
+      onSearchChange(next.search ?? "");
+      onTypeFilterChange(next.type ?? "");
+    },
+  );
 
   return (
-    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 p-4 bg-white border rounded-lg border-slate-200">
-      {/* Search Input */}
-      <div className="relative flex-1">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-        <input
-          type="text"
-          placeholder="Search requests..."
-          value={searchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-          className="w-full pl-10 pr-4 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors"
+    <div className="p-4 bg-white border rounded-lg shadow-sm border-slate-200">
+      <div className="flex items-center gap-2 mb-4">
+        <Filter className="w-5 h-5 text-slate-600" />
+        <h3 className="font-medium text-slate-900">Filters</h3>
+        {hasFilters && (
+          <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-ncos-green-100 text-ncos-green-800">
+            {Object.values(applied).filter(Boolean).length} active
+          </span>
+        )}
+      </div>
+
+      <form onSubmit={submit}>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <SearchField
+            id="requests-search"
+            className="md:col-span-2"
+            value={draft.search}
+            onChange={(value) =>
+              setDraft((prev) => ({ ...prev, search: value || undefined }))
+            }
+            placeholder="Search requests..."
+          />
+
+          <div>
+            <label
+              htmlFor="requests-type"
+              className="block mb-1 text-sm font-medium text-slate-700"
+            >
+              Type
+            </label>
+            <select
+              id="requests-type"
+              value={draft.type || ""}
+              onChange={(e) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  type: e.target.value || undefined,
+                }))
+              }
+              className="w-full px-3 py-2 text-sm transition-colors bg-white border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500"
+            >
+              <option value="">All Types</option>
+              {REQUEST_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {type}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <FilterActions
+          showReset={hasFilters}
+          onReset={onClear}
+          hasPendingChanges={hasPendingChanges}
         />
-      </div>
-
-      {/* Type Filter */}
-      <div className="flex items-center gap-2">
-        <Filter className="w-4 h-4 text-slate-400 hidden sm:block" />
-        <select
-          value={typeFilter}
-          onChange={(e) => onTypeFilterChange(e.target.value)}
-          className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors"
-        >
-          <option value="">All Types</option>
-          {REQUEST_TYPES.map((type) => (
-            <option key={type} value={type}>
-              {type}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Clear Button */}
-      {hasFilters && (
-        <button
-          onClick={onClear}
-          className="flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors"
-        >
-          <X className="w-4 h-4" />
-          <span>Clear</span>
-        </button>
-      )}
+      </form>
     </div>
   );
 };

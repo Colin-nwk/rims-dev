@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { Input } from "@/components/ui/input";
 import { useAdminLogin } from "@/hooks/useAuth";
 import AuthLayout from "@/layouts/AuthLayout";
@@ -7,14 +8,17 @@ import {
   adminLoginSchema,
   type AdminLoginFormData,
 } from "@/lib/api/auth/schemas";
+import { applyServerErrors } from "@/lib/forms/applyServerErrors";
 import { Form, Formik, type FormikHelpers } from "formik";
-import { useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import { toFormikValidationSchema } from "zod-formik-adapter";
+import { takeReturnAfterLogin } from "@/lib/api/apiClient";
 
 export default function AdminLogin() {
-  const navigate = useNavigate();
   const { mutate: login, isPending } = useAdminLogin();
+  const [formError, setFormError] = useState<string | null>(null);
 
   const initialValues: AdminLoginFormData = {
     email: "",
@@ -23,22 +27,25 @@ export default function AdminLogin() {
 
   const handleSubmit = (
     values: AdminLoginFormData,
-    { setSubmitting }: FormikHelpers<AdminLoginFormData>,
+    helpers: FormikHelpers<AdminLoginFormData>,
   ) => {
+    setFormError(null);
     login(values, {
       onSuccess: () => {
         toast.success("Login successful! Welcome back.");
-        window.location.href = "/dashboard";
+        window.location.href = takeReturnAfterLogin();
       },
       onError: (error) => {
-        toast.error(
-          error.message || "Login failed. Please check your credentials.",
+        if (applyServerErrors(error, helpers, ["email", "password"])) {
+          return;
+        }
+        setFormError(
+          error.status === 422
+            ? "The email or password is incorrect."
+            : error.message || "Login failed. Please try again.",
         );
-        setSubmitting(false);
       },
-      onSettled: () => {
-        setSubmitting(false);
-      },
+      onSettled: () => helpers.setSubmitting(false),
     });
   };
 
@@ -71,7 +78,20 @@ export default function AdminLogin() {
           validateOnChange={false}
         >
           {({ errors, touched, isSubmitting, getFieldProps }) => (
-            <Form className="space-y-4 sm:space-y-5">
+            <Form className="space-y-4 sm:space-y-5" noValidate>
+              {formError && (
+                <FormAlert>
+                  <p>{formError}</p>
+                  <p>
+                    Staff members sign in with their service number on the{" "}
+                    <Link to="/staff-login" className="font-semibold underline">
+                      staff login page
+                    </Link>
+                    .
+                  </p>
+                </FormAlert>
+              )}
+
               <Input
                 label="Email Address"
                 type="email"
@@ -79,6 +99,7 @@ export default function AdminLogin() {
                 error={touched.email ? errors.email : undefined}
                 disabled={isPending || isSubmitting}
                 autoComplete="email"
+                autoFocus
                 {...getFieldProps("email")}
               />
 
@@ -94,18 +115,12 @@ export default function AdminLogin() {
 
               {/* Forgot Password Link */}
               <div className="flex items-center justify-end">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    navigate("/forgot-password");
-                  }}
-                  className="text-xs font-medium transition-colors sm:text-sm text-ncos-green-900 hover:text-gold-600 disabled:opacity-50 active:text-gold-700"
-                  disabled={isPending || isSubmitting}
+                <Link
+                  to="/forgot-password?type=user"
+                  className="text-xs font-medium transition-colors sm:text-sm text-ncos-green-900 hover:text-gold-600 active:text-gold-700"
                 >
                   Forgot password?
-                </button>
+                </Link>
               </div>
 
               {/* Submit Button */}
@@ -117,6 +132,16 @@ export default function AdminLogin() {
               >
                 {isPending || isSubmitting ? "Signing in..." : "Sign In"}
               </Button>
+
+              <p className="text-xs text-center sm:text-sm text-slate-600">
+                Staff member?{" "}
+                <Link
+                  to="/staff-login"
+                  className="font-semibold text-ncos-green-900 hover:text-gold-600 hover:underline"
+                >
+                  Go to Staff Login
+                </Link>
+              </p>
             </Form>
           )}
         </Formik>

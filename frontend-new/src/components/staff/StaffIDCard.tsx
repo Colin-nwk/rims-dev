@@ -463,7 +463,7 @@ export const StaffIDCard: React.FC<StaffIDCardProps> = ({
                       : "N/A"}
                   </p>
                 </div>
-                {staffData.assigned_state_name && (
+                {staffData.posting_state_name && (
                   <div>
                     <p
                       style={{
@@ -484,7 +484,7 @@ export const StaffIDCard: React.FC<StaffIDCardProps> = ({
                         margin: 0,
                       }}
                     >
-                      {staffData.assigned_state_name}
+                      {staffData.posting_state_name}
                     </p>
                   </div>
                 )}

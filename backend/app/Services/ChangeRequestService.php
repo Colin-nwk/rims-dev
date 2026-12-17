@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ChangeRequest;
+use App\Support\RejectedUploads;
 use Exception;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\DB;
@@ -40,7 +41,8 @@ class ChangeRequestService
         return DB::transaction(function () use ($requestId, $approverId) {
             $approverId = $approverId instanceof \Illuminate\Database\Eloquent\Model ? $approverId->id : $approverId;
 
-            $request = ChangeRequest::findOrFail($requestId);
+            // Lock the row so two approvers cannot both act on the same pending request
+            $request = ChangeRequest::query()->lockForUpdate()->findOrFail($requestId);
 
             if ($request->status !== 'PENDING') {
                 throw new Exception('Request is not pending.');
@@ -67,7 +69,8 @@ class ChangeRequestService
         return DB::transaction(function () use ($requestId, $approverId, $reason) {
             $approverId = $approverId instanceof \Illuminate\Database\Eloquent\Model ? $approverId->id : $approverId;
 
-            $request = ChangeRequest::findOrFail($requestId);
+            // Lock the row so two approvers cannot both act on the same pending request
+            $request = ChangeRequest::query()->lockForUpdate()->findOrFail($requestId);
 
             if ($request->status !== 'PENDING') {
                 throw new Exception('Request is not pending.');
@@ -77,6 +80,9 @@ class ChangeRequestService
             $request->approved_by = $approverId;
             $request->rejection_reason = $reason;
             $request->save();
+
+            // Files uploaded with this request will never be used; remove them once the rejection is saved
+            DB::afterCommit(fn () => RejectedUploads::discard($request));
 
             return $request;
         });

@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { apiClient } from "../apiClient";
 import { changeRequestQueryKeys } from "../change-requests/changeRequestService";
 import { dashboardQueryKeys } from "../dashboard/dashboardService";
@@ -27,11 +32,12 @@ class StaffService {
   async getAll(
     options?: QueryOptions,
     filters?: StaffFilters,
+    signal?: AbortSignal,
   ): Promise<PaginatedResponse<Staff>> {
     const params = { ...options, ...filters };
     const response = await apiClient.get<{ data: PaginatedResponse<Staff> }>(
       this.baseUrl,
-      { params },
+      { params, signal },
     );
     return response.data.data;
   }
@@ -95,8 +101,20 @@ class StaffService {
    */
   async getIDCard(serviceNo: string): Promise<ApiResponse<StaffIDCardData>> {
     const response = await apiClient.get<ApiResponse<StaffIDCardData>>(
-      `/staff/id-card/${serviceNo}`,
+      `/staff/id-card/${encodeURIComponent(serviceNo)}`,
       { withCredentials: false },
+    );
+    return response.data;
+  }
+
+  /**
+   * Get the full ID card data for printing (needs staff.view; includes IPPIS and DOB)
+   */
+  async getPrintableIDCard(
+    serviceNo: string,
+  ): Promise<ApiResponse<StaffIDCardData>> {
+    const response = await apiClient.get<ApiResponse<StaffIDCardData>>(
+      `/staff/${encodeURIComponent(serviceNo)}/id-card`,
     );
     return response.data;
   }
@@ -242,6 +260,8 @@ export const staffQueryKeys = {
     [...staffQueryKeys.details(), serviceNo] as const,
   idCard: (serviceNo: string) =>
     [...staffQueryKeys.all, "idCard", serviceNo] as const,
+  printableIdCard: (serviceNo: string) =>
+    [...staffQueryKeys.all, "printableIdCard", serviceNo] as const,
   roles: () => ["roles"] as const,
 };
 
@@ -255,9 +275,14 @@ export const useStaffList = (
 ) => {
   return useQuery({
     queryKey: staffQueryKeys.list(options, filters),
-    queryFn: () => staffService.getAll(options, filters),
-    staleTime: 1000 * 60 * 1, // 1 minute - reduced for fresher data
-    refetchOnWindowFocus: true,
+    // Passing the abort signal cancels a request that a newer search/filter/page replaced
+    queryFn: ({ signal }) => staffService.getAll(options, filters, signal),
+    staleTime: 1000 * 60 * 1, // 1 minute
+    // Keep showing the previous page while the next one loads (no blank skeleton flash)
+    placeholderData: keepPreviousData,
+    // Changes are submitted for approval, so the list rarely changes under the user;
+    // refetching on every tab focus only re-ran the heaviest query.
+    refetchOnWindowFocus: false,
     ...queryOptions,
   });
 };
@@ -285,7 +310,25 @@ export const useStaffIDCard = (serviceNo: string, enabled: boolean = true) => {
     queryFn: () => staffService.getIDCard(serviceNo),
     enabled: enabled && !!serviceNo,
     staleTime: 1000 * 60 * 10,
-    retry: 2,
+    // An unknown service number will not appear on retry
+    retry: (failureCount, error) =>
+      (error as { status?: number })?.status !== 404 && failureCount < 2,
+  });
+};
+
+/**
+ * Hook to fetch the full ID card data for printing (authenticated)
+ */
+export const useStaffPrintableIDCard = (
+  serviceNo: string,
+  enabled: boolean = true,
+) => {
+  return useQuery({
+    queryKey: staffQueryKeys.printableIdCard(serviceNo),
+    queryFn: () => staffService.getPrintableIDCard(serviceNo),
+    enabled: enabled && !!serviceNo,
+    staleTime: 1000 * 60 * 10,
+    retry: false,
   });
 };
 

@@ -54,7 +54,7 @@ class StaffCareerController extends Controller
         $this->authorize('staff.edit');
 
         $request->validate([
-            'field_changed' => 'required|in:present_rank,present_command',
+            'field_changed' => 'required|in:present_rank',
             'old_value' => 'nullable|string|max:255',
             'new_value' => 'required|string|max:255',
             'effective_date' => 'nullable|date',

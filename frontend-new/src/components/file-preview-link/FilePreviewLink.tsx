@@ -1,7 +1,5 @@
-import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { ExternalLink } from "lucide-react";
-import { getFileUrl } from "@/lib/api";
+import { ExternalLink, Loader2 } from "lucide-react";
+import { useSignedFileUrl } from "@/lib/api/files";
 
 interface FilePreviewLinkProps {
   value: string;
@@ -14,60 +12,52 @@ function isAbsoluteUrl(value: string): boolean {
   return /^https?:\/\//i.test(value);
 }
 
-function resolveFileUrl(value: string): string {
-  return isAbsoluteUrl(value) ? value : getFileUrl(value);
-}
+const linkClass =
+  "inline-flex items-center justify-center h-7 px-2 text-xs font-medium border border-slate-300 bg-white text-slate-700 rounded-lg hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:ring-offset-2 transition-all";
 
-function isSameOrigin(value: string): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    const targetOrigin = new URL(value, window.location.origin).origin;
-    return targetOrigin === window.location.origin;
-  } catch {
-    return false;
-  }
-}
-
+/**
+ * Link to an uploaded file. Stored paths get a short-lived signed link from the API
+ * (documents and certificates are private); full URLs are linked as they are.
+ */
 export function FilePreviewLink({
   value,
   label = "View File",
   className = "",
   missingLabel = "File not available",
 }: FilePreviewLinkProps) {
-  const fileUrl = useMemo(() => resolveFileUrl(value), [value]);
-  const shouldCheckAvailability = useMemo(
-    () => isSameOrigin(fileUrl),
-    [fileUrl],
+  const isExternal = isAbsoluteUrl(value);
+  const { data: signedUrl, isLoading, isMissing, isError } = useSignedFileUrl(
+    value,
+    !isExternal,
   );
-  const { data: isAvailable } = useQuery({
-    queryKey: ["file-preview", fileUrl],
-    queryFn: async () => {
-      try {
-        const response = await fetch(fileUrl, { method: "HEAD" });
-        if (response.status === 404 || response.status === 410) {
-          return false;
-        }
-        return true;
-      } catch {
-        return true;
-      }
-    },
-    staleTime: 1000 * 60 * 5,
-    gcTime: 1000 * 60 * 10,
-    refetchOnWindowFocus: false,
-    enabled: shouldCheckAvailability,
-  });
 
-  if (isAvailable === false) {
+  if (isMissing) {
     return <span className="text-xs text-slate-500">{missingLabel}</span>;
+  }
+
+  if (!isExternal && isError) {
+    return (
+      <span className="text-xs text-slate-500">You cannot open this file</span>
+    );
+  }
+
+  const href = isExternal ? value : signedUrl;
+
+  if (!href) {
+    return (
+      <span className={`${linkClass} opacity-60 ${className}`} aria-busy={isLoading}>
+        <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+        {label}
+      </span>
+    );
   }
 
   return (
     <a
-      href={fileUrl}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className={`inline-flex items-center justify-center h-7 px-2 text-xs font-medium border border-slate-300 bg-white text-slate-700 rounded-lg hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:ring-offset-2 transition-all ${className}`}
+      className={`${linkClass} ${className}`}
     >
       <ExternalLink className="w-3 h-3 mr-1" />
       {label}

@@ -11,7 +11,8 @@ export type NavItem = {
   mobileOnly?: boolean;
   adminOnly?: boolean;
   staffOnly?: boolean;
-  requiredPermission?: string;
+  /** Administrators need any one of these permissions to see the item. */
+  requiredPermission?: string | string[];
   badge?: number | string;
 };
 

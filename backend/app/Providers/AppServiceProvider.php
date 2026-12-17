@@ -2,6 +2,13 @@
 
 namespace App\Providers;
 
+use Closure;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -11,7 +18,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Scoped: remembered for one request only, so queue workers never reuse stale results.
+        $this->app->scoped(\App\Services\PermissionResolver::class);
     }
 
     /**
@@ -33,159 +41,162 @@ class AppServiceProvider extends ServiceProvider
                 return $passes;
             }, 'The :attribute must be a safe URL (publicly accessible).');
 
-            // Global API Rate Limiter
-            \Illuminate\Support\Facades\RateLimiter::for('api', function (\Illuminate\Http\Request $request) {
-                return \Illuminate\Cache\RateLimiting\Limit::perMinute(60)
-                    ->by($request->user()?->id ?: $request->ip())
-                    ->response(function () {
-                        return response()->json([
-                            'status' => 'Error',
-                            'message' => 'Too many requests. Please try again later.',
-                        ], 429);
-                    });
+            $this->configureRateLimiting();
+
+            // One authorization check for every permission: roles and their permissions are read
+            // from the database (never from a long-lived cache), so role changes apply at once.
+            \Illuminate\Support\Facades\Gate::before(function ($user, $ability, $arguments = []) {
+                return app(\App\Services\PermissionResolver::class)->authorize(
+                    $user instanceof \Illuminate\Database\Eloquent\Model ? $user : null,
+                    (string) $ability,
+                    $arguments[0] ?? null,
+                );
             });
 
-            // Strict Auth Rate Limiter (Login/Register/Reset)
-            \Illuminate\Support\Facades\RateLimiter::for('auth', function (\Illuminate\Http\Request $request) {
-                return \Illuminate\Cache\RateLimiting\Limit::perMinute(5)
-                    ->by($request->ip())
-                    ->response(function () {
-                        return response()->json([
-                            'status' => 'Error',
-                            'message' => 'Too many authentication attempts. Please try again later.',
-                        ], 429);
-                    });
-            });
-
-            // Enhanced rate limiter for sensitive endpoints
-            \Illuminate\Support\Facades\RateLimiter::for('sensitive', function (\Illuminate\Http\Request $request) {
-                return \Illuminate\Cache\RateLimiting\Limit::perMinute(30)
-                    ->by($request->user()?->id ?: $request->ip())
-                    ->response(function () {
-                        return response()->json([
-                            'status' => 'Error',
-                            'message' => 'Too many requests to sensitive endpoint. Please try again later.',
-                        ], 429);
-                    });
-            });
-
-            // Cache permissions indefinitely to handle high scale
-            $permissions = \Illuminate\Support\Facades\Cache::rememberForever('app.permissions', function () {
-                return \App\Models\Permission::with('roles')->get();
-            });
-
-            foreach ($permissions as $permission) {
-                // We bind the permission NAME to the closure, but fetch the LATEST object from cache/memory
-                \Illuminate\Support\Facades\Gate::define($permission->name, function ($user, $target = null) use ($permission) {
-                    try {
-                        // Reload the permission from the (potentially refreshed) cache to handle runtime updates (like in tests)
-                        $cachedPermissions = \Illuminate\Support\Facades\Cache::rememberForever('app.permissions', function () {
-                            return \App\Models\Permission::with('roles')->get();
-                        });
-
-                        // Find the specific permission object in the fresh collection
-                        $currentPermission = $cachedPermissions->firstWhere('id', $permission->id);
-
-                        if (! $currentPermission) {
-                            \Log::warning('Permission not found in cache', ['permission_id' => $permission->id]);
-
-                            return false;
-                        }
-
-                        // 1. Get user's roles CACHED to avoid per-request DB query.
-                        // We assume $user has the HasRolesTrait.
-                        $userRoleIds = method_exists($user, 'getCachedRoleIds')
-                            ? $user->getCachedRoleIds()
-                            : $user->roles->pluck('id')->toArray();
-
-                        // Use the CACHED relationship
-                        $authorizedRoles = $currentPermission->roles->filter(function ($role) use ($userRoleIds) {
-                            return in_array($role->id, $userRoleIds);
-                        });
-
-                        if ($authorizedRoles->isEmpty()) {
-                            return false;
-                        }
-
-                        // 2. Check scoping for authorized roles
-                        foreach ($authorizedRoles as $role) {
-                            // If role is scopeless, it grants access anywhere
-                            if ($role->scopeless) {
-                                return true;
-                            }
-
-                            // If there is a target resource, check scope match
-                            if ($target) {
-                                // Helper to get ID safely
-                                $getScopeId = function ($obj, $method) {
-                                    if (! method_exists($obj, $method)) {
-                                        return null;
-                                    }
-
-                                    try {
-                                        $result = $obj->$method();
-
-                                        return is_numeric($result) ? (int) $result : $result;
-                                    } catch (\Exception $e) {
-                                        \Log::error('Error getting scope ID', [
-                                            'object' => get_class($obj),
-                                            'method' => $method,
-                                            'error' => $e->getMessage(),
-                                        ]);
-
-                                        return null;
-                                    }
-                                };
-
-                                // Prison Scope
-                                if ($role->prison_id) {
-                                    $targetPrisonId = $getScopeId($target, 'getPrisonId');
-                                    if ($targetPrisonId && $role->prison_id == $targetPrisonId) {
-                                        return true;
-                                    }
-                                }
-
-                                // State Scope
-                                if ($role->state_id) {
-                                    $targetStateId = $getScopeId($target, 'getStateId');
-                                    if ($targetStateId && $role->state_id == $targetStateId) {
-                                        return true;
-                                    }
-                                }
-
-                                // Zone Scope
-                                if ($role->zone_id) {
-                                    $targetZoneId = $getScopeId($target, 'getZoneId');
-                                    if ($targetZoneId && $role->zone_id == $targetZoneId) {
-                                        return true;
-                                    }
-                                }
-                            } else {
-                                // No target passed.
-                                // If the role is scoped, strictly speaking it implies constraints.
-                                // However, general permission checks (e.g. "view-dashboard") often don't pass a target.
-                                // Strategy: If no target is provided, we assume the controller/query will filter data.
-                                // So we allow access, but the user will only see what their scope allows in queries.
-                                return true;
-                            }
-                        }
-
-                        return false;
-                    } catch (\Exception $e) {
-                        \Log::error('Authorization error', [
-                            'user_id' => $user->id ?? 'unknown',
-                            'permission' => $permission->name ?? 'unknown',
-                            'error' => $e->getMessage(),
-                            'trace' => $e->getTraceAsString(),
-                        ]);
-
-                        // Fail securely - deny access on error
-                        return false;
-                    }
-                });
-            }
+            $this->syncPermissionsAfterMigrate();
+            $this->warnAboutPermissionDrift();
         } catch (\Exception $e) {
-            // Migration might not have run yet, ignore db errors during boot
+            // Ignore failures while the application is still being installed
+        }
+    }
+
+    /**
+     * Rate limits are kept per account wherever possible. Limits keyed only by IP put everyone
+     * behind one proxy or one office network into a single shared bucket.
+     */
+    private function configureRateLimiting(): void
+    {
+        // Signed-in API traffic: one bucket per account.
+        RateLimiter::for('api', function (Request $request): Limit {
+            return Limit::perMinute((int) config('security.rate_limits.api_per_account', 300))
+                ->by('account:'.self::accountKey($request))
+                ->response(self::tooManyRequestsResponse('api', 'Too many requests. Please try again later.'));
+        });
+
+        // Login, password set/reset and public complaint forms: a strict limit per account
+        // (identified by service number or email) and a generous ceiling per IP.
+        RateLimiter::for('auth', function (Request $request): array {
+            $identifier = self::credentialIdentifier($request);
+            $message = 'Too many authentication attempts. Please try again later.';
+
+            $byIp = Limit::perMinute((int) config('security.rate_limits.auth_per_ip', 500))
+                ->by('ip:'.$request->ip())
+                ->response(self::tooManyRequestsResponse('auth', $message));
+
+            if ($identifier === null) {
+                return [$byIp];
+            }
+
+            return [
+                Limit::perMinute((int) config('security.rate_limits.auth_per_account', 10))
+                    ->by('account:'.$identifier.'|'.$request->ip())
+                    ->response(self::tooManyRequestsResponse('auth', $message)),
+                $byIp,
+            ];
+        });
+
+        // Password changes/resets, exports and bulk uploads: a tighter limit per account.
+        RateLimiter::for('sensitive', function (Request $request): Limit {
+            return Limit::perMinute((int) config('security.rate_limits.sensitive_per_account', 30))
+                ->by('account:'.self::accountKey($request))
+                ->response(self::tooManyRequestsResponse('sensitive', 'Too many requests to this action. Please try again later.'));
+        });
+    }
+
+    /**
+     * Staff and admin users live in different tables and can share an id, so the model type is
+     * part of the key. Unauthenticated requests fall back to the client IP.
+     */
+    private static function accountKey(Request $request): string
+    {
+        $user = $request->user();
+
+        if ($user instanceof Model) {
+            return $user->getMorphClass().':'.$user->getKey();
+        }
+
+        return 'ip:'.$request->ip();
+    }
+
+    /**
+     * The account a login or reset attempt is for, normalised so "ABC1" and " abc1 " match.
+     */
+    private static function credentialIdentifier(Request $request): ?string
+    {
+        foreach (['service_no', 'email'] as $field) {
+            $value = $request->input($field);
+
+            if (is_string($value) && trim($value) !== '') {
+                return $field.':'.mb_strtolower(trim($value));
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Builds the 429 response, keeping Laravel's Retry-After and X-RateLimit headers so clients
+     * know how long to wait, and logs the addresses involved to help diagnose proxy setups.
+     */
+    private static function tooManyRequestsResponse(string $limiter, string $message): Closure
+    {
+        return function (Request $request, array $headers) use ($limiter, $message): JsonResponse {
+            Log::warning('Rate limit reached', [
+                'limiter' => $limiter,
+                'path' => $request->path(),
+                'ip' => $request->ip(),
+                'remote_addr' => $request->server('REMOTE_ADDR'),
+                'x_forwarded_for' => $request->header('X-Forwarded-For'),
+                'cf_connecting_ip' => $request->header('CF-Connecting-IP'),
+                'true_client_ip' => $request->header('True-Client-IP'),
+            ]);
+
+            return response()->json([
+                'status' => 'Error',
+                'message' => $message,
+                'retry_after' => isset($headers['Retry-After']) ? (int) $headers['Retry-After'] : null,
+            ], 429, $headers);
+        };
+    }
+
+    /**
+     * Keep the permissions table in step with App\Support\Permissions on every deploy that runs
+     * `php artisan migrate`, whatever script or platform does it (not only docker/start.sh).
+     */
+    private function syncPermissionsAfterMigrate(): void
+    {
+        if ($this->app->runningUnitTests()) {
+            return;
+        }
+
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Console\Events\CommandFinished::class, function ($event) {
+            if ($event->command === 'migrate' && $event->exitCode === 0 && ! $event->input->hasParameterOption('--pretend')) {
+                try {
+                    \App\Support\Permissions::sync();
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::error('permissions:sync after migrate failed: '.$e->getMessage());
+                }
+            }
+        });
+    }
+
+    /**
+     * If a deploy skipped the sync, say so in the log (at most once an hour) instead of leaving
+     * people to discover it as unexplained 403 errors.
+     */
+    private function warnAboutPermissionDrift(): void
+    {
+        if ($this->app->runningInConsole() || $this->app->runningUnitTests()) {
+            return;
+        }
+
+        if (! \Illuminate\Support\Facades\Cache::add('permissions.drift-checked', true, 3600)) {
+            return;
+        }
+
+        $drift = \App\Support\Permissions::drift();
+        if ($drift !== []) {
+            \Illuminate\Support\Facades\Log::error('Permissions are out of sync with the code. Run `php artisan permissions:sync`. Missing: '.implode(', ', $drift));
         }
     }
 }

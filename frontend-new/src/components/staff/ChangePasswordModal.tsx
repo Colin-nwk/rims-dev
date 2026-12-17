@@ -54,14 +54,8 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
 
     if (!formData.password) {
       newErrors.password = "New password is required";
-    } else if (formData.password.length < 8) {
-      newErrors.password = "Password must be at least 8 characters";
-    } else if (!/[A-Z]/.test(formData.password)) {
-      newErrors.password = "Password must contain at least one uppercase letter";
-    } else if (!/[a-z]/.test(formData.password)) {
-      newErrors.password = "Password must contain at least one lowercase letter";
-    } else if (!/[0-9]/.test(formData.password)) {
-      newErrors.password = "Password must contain at least one number";
+    } else if (formData.password.length < 5) {
+      newErrors.password = "Password must be at least 5 characters";
     }
 
     if (!formData.password_confirmation) {
@@ -146,27 +140,12 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
           <Key className="w-5 h-5 text-amber-600 mt-0.5 shrink-0" />
           <div className="text-sm text-amber-800">
             {isOwnPassword ? (
-              <div>
-                <p className="mb-2">Password requirements:</p>
-                <ul className="list-disc list-inside space-y-0.5 text-xs">
-                  <li>At least 8 characters</li>
-                  <li>At least one uppercase letter (A-Z)</li>
-                  <li>At least one lowercase letter (a-z)</li>
-                  <li>At least one number (0-9)</li>
-                </ul>
-              </div>
+              <p>Your new password must be at least 5 characters long.</p>
             ) : (
-              <div>
-                <p className="mb-2">
-                  You are resetting the password for this staff member. Password requirements:
-                </p>
-                <ul className="list-disc list-inside space-y-0.5 text-xs">
-                  <li>At least 8 characters</li>
-                  <li>At least one uppercase letter (A-Z)</li>
-                  <li>At least one lowercase letter (a-z)</li>
-                  <li>At least one number (0-9)</li>
-                </ul>
-              </div>
+              <p>
+                You are resetting the password for this staff member. The new
+                password must be at least 5 characters long.
+              </p>
             )}
           </div>
         </div>
@@ -196,7 +175,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
           onChange={(e) => handleInputChange("password", e.target.value)}
           error={errors.password}
           icon={<Key className="w-4 h-4" />}
-          placeholder="Enter new password (min. 8 characters)"
+          placeholder="Enter new password (min. 5 characters)"
           disabled={isLoading}
           required
         />

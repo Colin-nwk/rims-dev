@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo } from "react";
 import {
   useReactTable,
   getCoreRowModel,
-  getSortedRowModel,
   type ColumnDef,
+  type OnChangeFn,
   type SortingState,
-  type Table,
   flexRender,
 } from "@tanstack/react-table";
 import {
@@ -13,40 +12,12 @@ import {
   ChevronDown,
   ChevronUp,
   ChevronsUpDown,
-  Loader2,
+  Edit,
   MapPin,
-  Pencil,
   Trash2,
 } from "lucide-react";
-import {
-  STAFF_POSTING_STATUS_LABELS,
-  STAFF_POSTING_STATUS_STYLES,
-  STAFF_POSTING_TYPE_LABELS,
-  type StaffPosting,
-} from "@/lib/api/staff-postings";
-import { getFileUrl } from "@/lib/api";
-
-const SelectAllCheckbox: React.FC<{ table: Table<StaffPosting> }> = ({
-  table,
-}) => {
-  const checkboxRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!checkboxRef.current) return;
-    checkboxRef.current.indeterminate =
-      table.getIsSomeRowsSelected() && !table.getIsAllRowsSelected();
-  }, [table]);
-
-  return (
-    <input
-      ref={checkboxRef}
-      type="checkbox"
-      checked={table.getIsAllRowsSelected()}
-      onChange={table.getToggleAllRowsSelectedHandler()}
-      className="w-4 h-4 rounded border-slate-300 text-ncos-green-900 focus:ring-ncos-green-500"
-    />
-  );
-};
+import { type StaffPosting } from "@/lib/api/staff-postings";
+import { getPhotoThumbUrl } from "@/lib/api/apiClient";
 
 interface StaffPostingsTableProps {
   data: StaffPosting[];
@@ -54,191 +25,159 @@ interface StaffPostingsTableProps {
   onEdit?: (posting: StaffPosting) => void;
   onComplete?: (posting: StaffPosting) => void;
   onDelete?: (posting: StaffPosting) => void;
-  selectedRows?: number[];
-  onSelectRows?: (ids: number[]) => void;
+  /**
+   * Server-side sorting. Sortable column ids are API sort fields
+   * (StaffPostingSortField); the parent turns them into sort / sort_dir.
+   */
+  sorting?: SortingState;
+  onSortingChange?: OnChangeFn<SortingState>;
 }
 
+const EMPTY_SORTING: SortingState = [];
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})/;
+
+/** "YYYY-MM-DD" (optionally followed by a time) is read as a local calendar date, not UTC midnight. */
 function formatDate(value?: string | null): string {
   if (!value) return "N/A";
-  return new Date(value).toLocaleDateString("en-US", {
+  const match = DATE_ONLY.exec(value);
+  const date = match
+    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : new Date(value);
+  if (Number.isNaN(date.getTime())) return "N/A";
+  return date.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
   });
 }
 
-function formatTypeLabel(type: string): string {
-  return (
-    STAFF_POSTING_TYPE_LABELS[type] ||
-    type.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase())
-  );
-}
-
-export function StaffPostingsTable({
+export const StaffPostingsTable: React.FC<StaffPostingsTableProps> = ({
   data,
   isLoading = false,
   onEdit,
   onComplete,
   onDelete,
-  onSelectRows,
-}: StaffPostingsTableProps) {
-  const [sorting, setSorting] = useState<SortingState>([]);
-  const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
-
+  sorting = EMPTY_SORTING,
+  onSortingChange,
+}) => {
+  // No "use no memo" needed: the React Compiler already skips this component
+  // because useReactTable is an incompatible library (react-hooks/incompatible-library).
   const columns = useMemo<ColumnDef<StaffPosting>[]>(
     () => [
       {
-        id: "select",
-        header: ({ table }) => <SelectAllCheckbox table={table} />,
+        // Sortable column ids are the API's sort fields
+        id: "service_no",
+        accessorKey: "service_no",
+        header: "Service No",
         cell: ({ row }) => (
-          <input
-            type="checkbox"
-            checked={row.getIsSelected()}
-            onChange={row.getToggleSelectedHandler()}
-            className="w-4 h-4 rounded border-slate-300 text-ncos-green-900 focus:ring-ncos-green-500"
-          />
+          <span className="font-mono font-medium text-slate-900">
+            {row.original.service_no}
+          </span>
         ),
-        enableSorting: false,
-        size: 40,
       },
       {
-        id: "staff",
-        header: "Staff",
+        id: "full_name",
+        header: "Full Name",
+        enableSorting: false,
         accessorFn: (row) =>
-          row.staff
-            ? `${row.staff.surname} ${row.staff.first_name}`
-            : row.service_no,
+          row.staff ? `${row.staff.surname} ${row.staff.first_name}` : "",
         cell: ({ row }) => {
           const staff = row.original.staff;
-          const serviceNo = row.original.service_no;
           if (!staff) {
             return (
-              <div>
-                <p className="font-medium text-slate-900">{serviceNo}</p>
-                <p className="text-xs text-slate-500">Unknown staff</p>
-              </div>
+              <span className="text-sm text-slate-500">Unknown staff</span>
             );
           }
-
-          const staffName = `${staff.surname} ${staff.first_name}`;
-          const photoUrl = staff.photo ? getFileUrl(staff.photo) : "";
-
           return (
             <div className="flex items-center gap-3">
-              <div className="shrink-0">
-                {photoUrl ? (
-                  <img
-                    src={photoUrl}
-                    alt={staffName}
-                    className="w-10 h-10 rounded-full object-cover border-2 border-slate-200"
-                    onError={(event) => {
-                      event.currentTarget.style.display = "none";
-                      const fallback = event.currentTarget.nextElementSibling;
-                      if (fallback) {
-                        (fallback as HTMLElement).style.display = "flex";
-                      }
-                    }}
-                  />
-                ) : null}
-                <div
-                  className={`w-10 h-10 rounded-full bg-ncos-green-100 text-ncos-green-700 flex items-center justify-center font-semibold text-sm border-2 border-ncos-green-200 ${photoUrl ? "hidden" : ""}`}
-                >
-                  {staff.surname?.[0]}
-                  {staff.first_name?.[0]}
-                </div>
+              {staff.photo ? (
+                <img
+                  src={getPhotoThumbUrl(staff.photo, staff.updated_at, 64)}
+                  alt={`${staff.first_name} ${staff.surname}`}
+                  loading="lazy"
+                  decoding="async"
+                  className="object-cover w-10 h-10 border-2 rounded-full border-slate-200"
+                  onError={(e) => {
+                    e.currentTarget.style.display = "none";
+                    const fallback = e.currentTarget.nextElementSibling;
+                    if (fallback)
+                      (fallback as HTMLElement).style.display = "flex";
+                  }}
+                />
+              ) : null}
+              <div
+                className={`flex items-center justify-center w-10 h-10 text-sm font-semibold text-white rounded-full bg-linear-to-br from-ncos-green-500 to-ncos-green-700 ${staff.photo ? "hidden" : ""}`}
+              >
+                {staff.first_name?.[0]}
+                {staff.surname?.[0]}
               </div>
-              <div className="min-w-0 flex-1">
-                <p className="font-medium text-slate-900 truncate">
-                  {staffName}
-                </p>
-                <p className="text-sm text-slate-500 truncate">{serviceNo}</p>
-                {staff.present_rank_name ? (
-                  <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+              <div>
+                <div className="font-medium text-slate-900">
+                  {staff.surname} {staff.first_name}
+                </div>
+                {staff.present_rank_name && (
+                  <div className="text-xs text-slate-500">
                     {staff.present_rank_name}
-                  </span>
-                ) : null}
+                  </div>
+                )}
               </div>
             </div>
           );
         },
-        size: 240,
       },
       {
         id: "station",
         header: "Station",
-        accessorKey: "station_name",
+        enableSorting: false,
+        accessorFn: (row) => row.station_name || "",
         cell: ({ row }) => (
-          <div className="flex items-start gap-2">
-            <MapPin className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+          <div className="flex items-center gap-2">
+            <MapPin className="w-4 h-4 text-slate-400" />
             <div>
-              <p className="font-medium text-slate-900">
-                {row.original.station_name}
-              </p>
-              <p className="text-sm text-slate-500 mt-0.5">
-                {row.original.station_location || "Location not set"}
-              </p>
+              <div className="text-sm font-medium text-slate-900">
+                {row.original.station_name || "Unknown location"}
+              </div>
+              {row.original.station_location && (
+                <div className="text-xs text-slate-500">
+                  {row.original.station_location}
+                </div>
+              )}
             </div>
           </div>
         ),
-        size: 260,
       },
       {
-        id: "type",
-        header: "Type",
-        accessorKey: "type",
-        cell: ({ row }) => (
-          <span className="inline-flex whitespace-nowrap items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700">
-            {formatTypeLabel(row.original.type)}
-          </span>
-        ),
-        size: 140,
-      },
-      {
-        id: "status",
-        header: "Status",
-        accessorKey: "status",
-        cell: ({ row }) => (
-          <span
-            className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${
-              STAFF_POSTING_STATUS_STYLES[row.original.status]
-            }`}
-          >
-            {STAFF_POSTING_STATUS_LABELS[row.original.status]}
-          </span>
-        ),
-        size: 120,
-      },
-      {
-        id: "duration",
+        // Sorted by the API's start_date column
+        id: "start_date",
         header: "Duration",
         accessorKey: "start_date",
         cell: ({ row }) => (
-          <div className="text-sm">
-            <p className="font-medium text-slate-900">
+          <div>
+            <div className="text-sm text-slate-900">
               {formatDate(row.original.start_date)}
-            </p>
-            <p className="text-xs text-slate-500">
+            </div>
+            <div className="text-xs text-slate-500">
               {row.original.end_date
                 ? `Ends ${formatDate(row.original.end_date)}`
                 : "No end date"}
-            </p>
+            </div>
           </div>
         ),
-        size: 160,
       },
       {
         id: "actions",
         header: "Actions",
+        enableSorting: false,
         cell: ({ row }) => {
           const isActive = row.original.status === "active";
           return (
             <div className="flex items-center gap-1">
-              {onComplete ? (
+              {onComplete && (
                 <button
                   onClick={() => onComplete(row.original)}
                   className={`p-1.5 rounded-lg transition-colors ${
                     isActive
-                      ? "text-emerald-600 hover:bg-emerald-50"
+                      ? "hover:bg-emerald-50 text-emerald-600"
                       : "text-slate-300 cursor-not-allowed"
                   }`}
                   title={
@@ -248,30 +187,28 @@ export function StaffPostingsTable({
                 >
                   <CheckCircle className="w-4 h-4" />
                 </button>
-              ) : null}
-              {onEdit ? (
+              )}
+              {onEdit && (
                 <button
                   onClick={() => onEdit(row.original)}
-                  className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                  className="p-1.5 rounded-lg hover:bg-amber-50 text-amber-600 transition-colors"
                   title="Edit"
                 >
-                  <Pencil className="w-4 h-4" />
+                  <Edit className="w-4 h-4" />
                 </button>
-              ) : null}
-              {onDelete ? (
+              )}
+              {onDelete && (
                 <button
                   onClick={() => onDelete(row.original)}
-                  className="p-1.5 text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                  className="p-1.5 rounded-lg hover:bg-red-50 text-red-600 transition-colors"
                   title="Delete"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
-              ) : null}
+              )}
             </div>
           );
         },
-        enableSorting: false,
-        size: 140,
       },
     ],
     [onComplete, onEdit, onDelete],
@@ -280,31 +217,66 @@ export function StaffPostingsTable({
   const table = useReactTable({
     data,
     columns,
-    state: { sorting, rowSelection },
-    enableRowSelection: true,
-    onRowSelectionChange: setRowSelection,
-    onSortingChange: setSorting,
+    state: { sorting },
+    // Sorting happens on the server; rows arrive already ordered
+    manualSorting: true,
+    enableSorting: Boolean(onSortingChange),
+    enableMultiSort: false,
+    onSortingChange,
     getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     getRowId: (row) => row.id.toString(),
   });
 
-  useEffect(() => {
-    if (!onSelectRows) return;
-    const selectedIds = table
-      .getSelectedRowModel()
-      .rows.map((row) => row.original.id);
-    onSelectRows(selectedIds);
-  }, [rowSelection, table, onSelectRows]);
-
   if (isLoading) {
     return (
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="flex items-center justify-center h-64">
-          <div className="text-center">
-            <Loader2 className="w-8 h-8 text-ncos-green-600 animate-spin mx-auto mb-2" />
-            <p className="text-slate-600">Loading postings...</p>
-          </div>
+      <div className="overflow-hidden bg-white border rounded-lg shadow-sm border-slate-200">
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead className="border-b bg-slate-50 border-slate-200">
+              <tr>
+                {[...Array(5)].map((_, i) => (
+                  <th key={i} className="px-4 py-3 text-left">
+                    <div className="w-20 h-3 rounded bg-slate-300 animate-pulse" />
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {[...Array(8)].map((_, rowIndex) => (
+                <tr
+                  key={rowIndex}
+                  className="animate-pulse"
+                  style={{ animationDelay: `${rowIndex * 75}ms` }}
+                >
+                  <td className="px-4 py-4">
+                    <div className="w-24 h-4 rounded bg-slate-200" />
+                  </td>
+                  <td className="px-4 py-4">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-full bg-linear-to-br from-slate-200 to-slate-300 shrink-0" />
+                      <div className="space-y-2">
+                        <div className="w-32 h-4 rounded bg-slate-200" />
+                        <div className="w-20 h-3 rounded bg-slate-100" />
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-4 py-4">
+                    <div className="h-4 rounded w-28 bg-slate-200" />
+                  </td>
+                  <td className="px-4 py-4">
+                    <div className="w-24 h-4 rounded bg-slate-200" />
+                  </td>
+                  <td className="px-4 py-4">
+                    <div className="flex items-center gap-1.5">
+                      <div className="rounded-lg w-7 h-7 bg-emerald-50" />
+                      <div className="rounded-lg w-7 h-7 bg-amber-50" />
+                      <div className="rounded-lg w-7 h-7 bg-red-50" />
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
     );
@@ -312,41 +284,48 @@ export function StaffPostingsTable({
 
   if (data.length === 0) {
     return (
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="flex flex-col items-center justify-center h-64">
-          <MapPin className="w-12 h-12 text-slate-300 mb-3" />
-          <p className="text-slate-900 font-medium mb-1">
-            No postings found
-          </p>
-          <p className="text-slate-500 text-sm">
-            Try adjusting your filters or add a new posting
-          </p>
+      <div className="p-12 text-center border rounded-lg border-slate-200">
+        <div className="flex flex-col items-center gap-3">
+          <div className="flex items-center justify-center w-16 h-16 rounded-full bg-slate-100">
+            <MapPin className="w-8 h-8 text-slate-400" />
+          </div>
+          <div>
+            <h3 className="mb-1 text-lg font-medium text-slate-900">
+              No postings found
+            </h3>
+            <p className="text-sm text-slate-500">
+              Try adjusting your filters or add a new posting
+            </p>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+    <div className="overflow-hidden bg-white border rounded-lg shadow-sm border-slate-200">
       <div className="overflow-x-auto">
         <table className="w-full">
-          <thead>
+          <thead className="border-b bg-slate-50 border-slate-200">
             {table.getHeaderGroups().map((headerGroup) => (
-              <tr
-                key={headerGroup.id}
-                className="bg-slate-50 border-b border-slate-200"
-              >
+              <tr key={headerGroup.id}>
                 {headerGroup.headers.map((header) => (
                   <th
                     key={header.id}
-                    className="px-4 py-3.5 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider"
-                    style={{ width: header.getSize() }}
+                    aria-sort={
+                      header.column.getIsSorted() === "asc"
+                        ? "ascending"
+                        : header.column.getIsSorted() === "desc"
+                          ? "descending"
+                          : undefined
+                    }
+                    className="px-4 py-3 text-xs font-medium tracking-wider text-left uppercase text-slate-700 whitespace-nowrap"
                   >
                     {header.isPlaceholder ? null : (
                       <div
                         className={`flex items-center gap-2 ${
                           header.column.getCanSort()
-                            ? "cursor-pointer select-none hover:text-slate-900"
+                            ? "cursor-pointer select-none"
                             : ""
                         }`}
                         onClick={header.column.getToggleSortingHandler()}
@@ -355,15 +334,17 @@ export function StaffPostingsTable({
                           header.column.columnDef.header,
                           header.getContext(),
                         )}
-                        {header.column.getCanSort() ? (
-                          header.column.getIsSorted() === "asc" ? (
-                            <ChevronUp className="w-4 h-4" />
-                          ) : header.column.getIsSorted() === "desc" ? (
-                            <ChevronDown className="w-4 h-4" />
-                          ) : (
-                            <ChevronsUpDown className="w-4 h-4 text-slate-400" />
-                          )
-                        ) : null}
+                        {header.column.getCanSort() && (
+                          <span className="text-slate-400">
+                            {header.column.getIsSorted() === "asc" ? (
+                              <ChevronUp className="w-4 h-4" />
+                            ) : header.column.getIsSorted() === "desc" ? (
+                              <ChevronDown className="w-4 h-4" />
+                            ) : (
+                              <ChevronsUpDown className="w-4 h-4" />
+                            )}
+                          </span>
+                        )}
                       </div>
                     )}
                   </th>
@@ -373,12 +354,9 @@ export function StaffPostingsTable({
           </thead>
           <tbody className="divide-y divide-slate-100">
             {table.getRowModel().rows.map((row) => (
-              <tr
-                key={row.id}
-                className="hover:bg-slate-50 transition-colors"
-              >
+              <tr key={row.id} className="transition-colors hover:bg-slate-50">
                 {row.getVisibleCells().map((cell) => (
-                  <td key={cell.id} className="px-4 py-4">
+                  <td key={cell.id} className="px-4 py-3 whitespace-nowrap">
                     {flexRender(cell.column.columnDef.cell, cell.getContext())}
                   </td>
                 ))}
@@ -389,4 +367,4 @@ export function StaffPostingsTable({
       </div>
     </div>
   );
-}
+};

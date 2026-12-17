@@ -14,14 +14,21 @@ import { getFileUrl, useGenericData } from "@/lib/api";
 import { useStaff, type Staff, type StaffEducation } from "@/lib/api/staff";
 import {
   getDirectorateName,
-  getPrisonName,
   getRankName,
   getStaffStatusName,
-  getStateName,
-  getTrainingInstituteName,
   getWorkDistributionName,
 } from "@/lib/helpers/genericDataHelpers";
 import { ROUTES } from "@/routes/constants";
+import {
+  POSTING_CATEGORY_LABELS,
+  describePostingLocation,
+} from "@/lib/helpers/postingLocation";
+import {
+  STAFF_POSTING_STATUS_LABELS,
+  STAFF_POSTING_STATUS_STYLES,
+  STAFF_POSTING_TYPE_LABELS,
+  useStaffPostingHistory,
+} from "@/lib/api/staff-postings";
 
 export default function StaffViewPage() {
   const { serviceNo } = useParams<{ serviceNo: string }>();
@@ -201,32 +208,9 @@ function BasicInfoTabView({ staff, genericData }: StaffViewTabProps) {
             <InfoField label="IPPIS Number" value={staff.ippis} />
             <InfoField label="File Number" value={staff.file_no} />
           </div>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <InfoField label="Department" value={staff.department} />
             <InfoField label="Duty / Role" value={staff.duty} />
-          </div>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <InfoField
-              label="Work Distribution"
-              value={getWorkDistributionName(
-                staff.work_distribution_id,
-                genericData?.work_distributions,
-              )}
-            />
-            <InfoField
-              label="Training Institute"
-              value={getTrainingInstituteName(
-                staff.training_institute_id,
-                genericData?.training_institutes,
-              )}
-            />
-            <InfoField
-              label="Directorate"
-              value={getDirectorateName(
-                staff.directorate_id,
-                genericData?.directorates,
-              )}
-            />
             <InfoField
               label="Staff Status"
               value={getStaffStatusName(
@@ -267,31 +251,99 @@ function PostingOriginTabView({ staff, genericData }: StaffViewTabProps) {
       <h4 className="pt-2 pb-2 font-medium border-b text-slate-900 border-slate-200">
         Current Posting
       </h4>
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <InfoField
-          label="Assigned State"
-          value={getStateName(staff.assigned_state, genericData?.states)}
+          label="Posted To"
+          value={
+            staff.posting_category
+              ? POSTING_CATEGORY_LABELS[staff.posting_category]
+              : undefined
+          }
         />
         <InfoField
-          label="Custodial Center"
-          value={getPrisonName(staff.prison, genericData?.prisons)}
-        />
-        <InfoField label="Station" value={staff.station} />
-      </div>
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <InfoField
-          label="Initial Command"
-          value={getStateName(staff.initial_command, genericData?.states)}
+          label="Location"
+          value={describePostingLocation(staff, genericData) || staff.station}
         />
         <InfoField
-          label="Present Command"
-          value={getStateName(staff.present_command, genericData?.states)}
+          label="Posting Date"
+          value={formatDate(staff.command_post_date)}
         />
       </div>
-      <InfoField
-        label="Command Post Date"
-        value={formatDate(staff.command_post_date)}
-      />
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <InfoField
+          label="Work Distribution"
+          value={getWorkDistributionName(
+            staff.work_distribution_id,
+            genericData?.work_distributions,
+          )}
+        />
+        <InfoField
+          label="Directorate"
+          value={getDirectorateName(
+            staff.directorate_id,
+            genericData?.directorates,
+          )}
+        />
+      </div>
+
+      <PostingHistory serviceNo={staff.service_no} />
+    </div>
+  );
+}
+
+function PostingHistory({ serviceNo }: { serviceNo: string }) {
+  const { data: postings = [], isLoading } = useStaffPostingHistory(serviceNo);
+
+  return (
+    <div className="space-y-3">
+      <h4 className="pt-2 pb-2 font-medium border-b text-slate-900 border-slate-200">
+        Posting History
+      </h4>
+      {isLoading ? (
+        <p className="text-sm text-slate-500">Loading posting history...</p>
+      ) : postings.length === 0 ? (
+        <p className="text-sm text-slate-500">No posting history recorded.</p>
+      ) : (
+        <ol className="relative space-y-4 border-l border-slate-200 pl-5">
+          {postings.map((posting) => {
+            const typeKey = posting.posting_category || posting.type || "";
+            return (
+              <li key={posting.id} className="relative">
+                <span
+                  className={`absolute -left-[26px] top-1.5 h-3 w-3 rounded-full border-2 border-white ${
+                    posting.status === "active" ? "bg-emerald-500" : "bg-slate-300"
+                  }`}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-medium text-slate-900">
+                    {posting.station_name || "Unknown location"}
+                  </p>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs font-medium ${STAFF_POSTING_STATUS_STYLES[posting.status]}`}
+                  >
+                    {STAFF_POSTING_STATUS_LABELS[posting.status]}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500">
+                  {STAFF_POSTING_TYPE_LABELS[typeKey] || typeKey || "Posting"}
+                  {" · "}
+                  {formatDate(posting.start_date)}
+                  {" – "}
+                  {posting.end_date
+                    ? formatDate(posting.end_date)
+                    : posting.status === "active"
+                      ? "Present"
+                      : "N/A"}
+                </p>
+                {posting.reason && (
+                  <p className="mt-0.5 text-xs text-slate-600">{posting.reason}</p>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </div>
   );
 }
@@ -502,12 +554,8 @@ function ReviewTabView({ staff, genericData }: StaffViewTabProps) {
               value={getRankName(staff.present_rank, genericData?.rankings)}
             />
             <SummaryItem
-              label="Assigned State"
-              value={getStateName(staff.assigned_state, genericData?.states)}
-            />
-            <SummaryItem
-              label="Custodial Center"
-              value={getPrisonName(staff.prison, genericData?.prisons)}
+              label="Current Posting"
+              value={describePostingLocation(staff, genericData) || staff.station}
             />
           </div>
         </div>

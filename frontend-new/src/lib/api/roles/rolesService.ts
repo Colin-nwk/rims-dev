@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { apiClient } from "../apiClient";
 import type { ApiResponse } from "../types";
 import type {
@@ -136,6 +136,16 @@ export const rolesQueryKeys = {
 };
 
 /**
+ * A role change can alter what you yourself may do (your menu and pages) and how roles
+ * appear on the admin users list.
+ */
+function refreshAfterRoleChange(queryClient: QueryClient) {
+  queryClient.invalidateQueries({ queryKey: rolesQueryKeys.all });
+  queryClient.invalidateQueries({ queryKey: ["users"] });
+  queryClient.invalidateQueries({ queryKey: ["auth"] });
+}
+
+/**
  * Hook to fetch all roles
  */
 export const useRoles = (enabled: boolean = true) => {
@@ -180,7 +190,7 @@ export const useCreateRole = () => {
   return useMutation({
     mutationFn: (data: CreateRoleDTO) => rolesService.create(data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: rolesQueryKeys.all });
+      refreshAfterRoleChange(queryClient);
     },
   });
 };
@@ -195,7 +205,7 @@ export const useUpdateRole = () => {
     mutationFn: ({ id, data }: { id: number; data: UpdateRoleDTO }) =>
       rolesService.update(id, data),
     onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: rolesQueryKeys.all });
+      refreshAfterRoleChange(queryClient);
       queryClient.invalidateQueries({
         queryKey: rolesQueryKeys.detail(variables.id),
       });
@@ -212,7 +222,7 @@ export const useDeleteRole = () => {
   return useMutation({
     mutationFn: (id: number) => rolesService.delete(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: rolesQueryKeys.all });
+      refreshAfterRoleChange(queryClient);
     },
   });
 };
@@ -232,7 +242,7 @@ export const useSyncPermissions = () => {
       data: SyncPermissionsDTO;
     }) => rolesService.syncPermissions(roleId, data),
     onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: rolesQueryKeys.all });
+      refreshAfterRoleChange(queryClient);
       queryClient.invalidateQueries({
         queryKey: rolesQueryKeys.detail(variables.roleId),
       });
@@ -255,7 +265,7 @@ export const useAttachPermission = () => {
       data: PermissionActionDTO;
     }) => rolesService.attachPermission(roleId, data),
     onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: rolesQueryKeys.all });
+      refreshAfterRoleChange(queryClient);
       queryClient.invalidateQueries({
         queryKey: rolesQueryKeys.detail(variables.roleId),
       });
@@ -278,7 +288,7 @@ export const useDetachPermission = () => {
       data: PermissionActionDTO;
     }) => rolesService.detachPermission(roleId, data),
     onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: rolesQueryKeys.all });
+      refreshAfterRoleChange(queryClient);
       queryClient.invalidateQueries({
         queryKey: rolesQueryKeys.detail(variables.roleId),
       });

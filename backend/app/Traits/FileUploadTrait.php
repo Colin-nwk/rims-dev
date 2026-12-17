@@ -2,6 +2,7 @@
 
 namespace App\Traits;
 
+use App\Services\ImageOptimizer;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -31,14 +32,22 @@ trait FileUploadTrait
                 throw new \Exception('File content validation failed');
             }
 
-            if ($filename) {
-                // Sanitize filename to prevent path traversal
-                $filename = $this->sanitizeFilename($filename).'.'.$file->getClientOriginalExtension();
-            } else {
-                $filename = Str::random(40).'.'.$file->getClientOriginalExtension();
+            $baseName = $filename ? $this->sanitizeFilename($filename) : Str::random(40);
+
+            $profile = config($directory === 'photos' ? 'uploads.profiles.photo' : 'uploads.profiles.document');
+            $optimized = app(ImageOptimizer::class)->optimize($file, $profile['max_edge'], $profile['quality']);
+
+            if ($optimized) {
+                $path = "{$directory}/{$baseName}.{$optimized['extension']}";
+
+                if (! Storage::disk($disk)->put($path, $optimized['contents'])) {
+                    throw new \Exception('Failed to write optimized file to storage');
+                }
+
+                return $path;
             }
 
-            $path = $file->storeAs($directory, $filename, $disk);
+            $path = $file->storeAs($directory, $baseName.'.'.$file->getClientOriginalExtension(), $disk);
 
             // Return public URL or relative path depending on requirement.
             // For now, storing storage path. URL generation can happen in accessor.
@@ -47,6 +56,54 @@ trait FileUploadTrait
             \Log::error('File upload error: '.$e->getMessage());
 
             return false;
+        }
+    }
+
+    /**
+     * Store an upload on the public disk and describe it, or throw a message the user can read.
+     *
+     * A random suffix keeps two uploads in the same second from overwriting each other.
+     *
+     * @return array{path: string, size: int, mime_type: string}
+     *
+     * @throws \Exception when the file could not be stored
+     */
+    protected function storeUploadOrFail(UploadedFile $file, string $directory, string $baseName): array
+    {
+        $path = $this->uploadFile($file, $directory, 'public', $baseName.'_'.Str::lower(Str::random(6)));
+
+        if ($path === false) {
+            throw new \Exception('We could not store the file. Please check it is a PDF, JPG or PNG within the size limit and try again.');
+        }
+
+        $mimeType = match (strtolower(pathinfo($path, PATHINFO_EXTENSION))) {
+            'webp' => 'image/webp',
+            'pdf' => 'application/pdf',
+            'jpg', 'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            default => $file->getMimeType() ?? 'application/octet-stream',
+        };
+
+        return [
+            'path' => $path,
+            'size' => (int) Storage::disk('public')->size($path),
+            'mime_type' => $mimeType,
+        ];
+    }
+
+    /**
+     * Remove a file stored for a request that then failed, so it is not left behind.
+     */
+    protected function discardStoredUpload(?string $path): void
+    {
+        if (! $path) {
+            return;
+        }
+
+        try {
+            Storage::disk('public')->delete($path);
+        } catch (\Throwable $e) {
+            report($e);
         }
     }
 

@@ -11,6 +11,7 @@ import {
   Landmark,
   Map,
   MapPin,
+  RefreshCw,
   TrendingUp,
   UserCheck,
   Users,
@@ -28,6 +29,9 @@ import {
 import { useDashboardStats } from "../../lib/api/dashboard";
 import type { StaffDistributionMap } from "@/lib/api/dashboard";
 import { formatNumberWithCommas } from "@/lib/utils";
+import { PERMISSIONS } from "@/lib/permissions";
+import { getErrorMessage } from "@/lib/api/errors";
+import { ROUTES } from "@/routes/constants";
 
 function sortDistributionEntries(
   distribution: StaffDistributionMap | undefined,
@@ -45,7 +49,7 @@ function sumDistributionCounts(rows: [string, number][]): number {
 function formatRowShare(count: number, rowSum: number): string {
   if (rowSum <= 0) return "—";
   const pct = (count / rowSum) * 100;
-  return `${pct.toFixed(3)}%`;
+  return `${pct.toFixed(1)}%`;
 }
 
 function StaffDistributionTable({
@@ -102,8 +106,16 @@ function StaffDistributionTable({
 }
 
 const Dashboard = () => {
-  const { user } = useAuth();
-  const { data, isLoading, error } = useDashboardStats();
+  const { user, hasPermission, hasAnyPermission } = useAuth();
+  const { data, isLoading, error, refetch, isFetching } = useDashboardStats();
+
+  // Only show what this administrator is allowed to open
+  const canViewChangeRequests = hasAnyPermission([
+    PERMISSIONS.CHANGE_REQUEST_VIEW,
+    PERMISSIONS.CHANGE_REQUEST_VIEW_ALL,
+  ]);
+  const canViewStaff = hasPermission(PERMISSIONS.STAFF_VIEW);
+  const canViewUsers = hasPermission(PERMISSIONS.USER_VIEW);
   const navigate = useNavigate();
 
   if (isLoading) {
@@ -127,55 +139,86 @@ const Dashboard = () => {
     );
   }
 
-  if (error) {
+  // Nothing loaded at all: say why and offer a retry (a failed background refresh keeps the last figures)
+  if (error && !data) {
     return (
-      <div className="min-h-screen p-6 bg-linear-to-br from-slate-50 to-slate-100">
-        <div className="mx-auto max-w-7xl">
-          <Card className="border-red-200 bg-red-50">
-            <CardContent className="pt-6">
-              <div className="flex items-center gap-3 text-red-600">
-                <XCircle className="w-5 h-5" />
+      <div className="mx-auto max-w-7xl">
+        <div className="mb-8">
+          <h1 className="mb-2 text-3xl font-bold text-slate-800">
+            Dashboard Overview
+          </h1>
+        </div>
+        <Card className="border-red-200 bg-red-50" role="alert">
+          <CardContent className="pt-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3 text-red-700">
+                <XCircle className="w-5 h-5 shrink-0" />
                 <p className="font-medium">
-                  Failed to load dashboard data: {error.message}
+                  {getErrorMessage(error, "The dashboard could not be loaded.")}
                 </p>
               </div>
-            </CardContent>
-          </Card>
-        </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => refetch()}
+                disabled={isFetching}
+              >
+                <RefreshCw
+                  className={`w-4 h-4 mr-2 ${isFetching ? "animate-spin" : ""}`}
+                />
+                Try again
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       </div>
     );
   }
 
   const stats = data?.data;
+  const staffTotals = stats?.staff;
+  const changeRequests = stats?.change_requests;
+  const changeRequestTotal = changeRequests?.total || 0;
+  const shareOfRequests = (count: number) =>
+    `${((count / (changeRequestTotal || 1)) * 100).toFixed(0)}%`;
 
+  // Cards for sections the server left out (no permission) are not shown
   const statCards = [
-    {
-      title: "Total Staff",
-      value: stats?.staff.total || 0,
-      subtitle: `${formatNumberWithCommas(stats?.staff?.active as number)} active`,
-      icon: Users,
-      gradient: "from-blue-500 to-blue-600",
-      bgGradient: "from-blue-50 to-blue-100",
-      textColor: "text-blue-600",
-    },
-    {
-      title: "Active Staff",
-      value: stats?.staff.active || 0,
-      subtitle: `${(((stats?.staff.active || 0) / (stats?.staff.total || 1)) * 100).toFixed(1)}% of total`,
-      icon: UserCheck,
-      gradient: "from-green-500 to-green-600",
-      bgGradient: "from-green-50 to-green-100",
-      textColor: "text-green-600",
-    },
-    {
-      title: "Admin Users",
-      value: stats?.users.total || 0,
-      subtitle: "Total Admin users",
-      icon: Users,
-      gradient: "from-purple-500 to-purple-600",
-      bgGradient: "from-purple-50 to-purple-100",
-      textColor: "text-purple-600",
-    },
+    ...(staffTotals
+      ? [
+          {
+            title: "Total Staff",
+            value: staffTotals.total,
+            subtitle: `${formatNumberWithCommas(staffTotals.active)} active`,
+            icon: Users,
+            gradient: "from-blue-500 to-blue-600",
+            bgGradient: "from-blue-50 to-blue-100",
+            textColor: "text-blue-600",
+          },
+          {
+            title: "Active Staff",
+            value: staffTotals.active,
+            subtitle: `${((staffTotals.active / (staffTotals.total || 1)) * 100).toFixed(1)}% of total`,
+            icon: UserCheck,
+            gradient: "from-green-500 to-green-600",
+            bgGradient: "from-green-50 to-green-100",
+            textColor: "text-green-600",
+          },
+        ]
+      : []),
+    ...(stats?.users
+      ? [
+          {
+            title: "Admin Users",
+            value: stats.users.total,
+            subtitle: "Total Admin users",
+            icon: Users,
+            gradient: "from-purple-500 to-purple-600",
+            bgGradient: "from-purple-50 to-purple-100",
+            textColor: "text-purple-600",
+          },
+        ]
+      : []),
     {
       title: "Zones",
       value: stats?.zones || 0,
@@ -248,14 +291,15 @@ const Dashboard = () => {
 
         {/* Stats Grid */}
         <div className="grid grid-cols-1 gap-6 mb-8 md:grid-cols-2 lg:grid-cols-3">
-          {statCards.map((stat, index) => {
+          {statCards.map((stat) => {
             const Icon = stat.icon;
             const showButton =
-              stat.title === "Total Staff" || stat.title === "Admin Users";
+              (stat.title === "Total Staff" && canViewStaff) ||
+              (stat.title === "Admin Users" && canViewUsers);
 
             return (
               <Card
-                key={index}
+                key={stat.title}
                 className="relative overflow-hidden transition-all duration-300 bg-white border-0 shadow-lg hover:shadow-xl hover:-translate-y-1 group"
               >
                 <div
@@ -268,7 +312,7 @@ const Dashboard = () => {
                         {stat.title}
                       </CardDescription>
                       <CardTitle className="text-4xl font-bold text-slate-800">
-                        {stat.value.toLocaleString()}
+                        {formatNumberWithCommas(stat.value)}
                       </CardTitle>
                     </div>
                     <div
@@ -290,8 +334,8 @@ const Dashboard = () => {
                       onClick={() =>
                         navigate(
                           stat.title === "Total Staff"
-                            ? "/staff"
-                            : "/admin-users",
+                            ? ROUTES.STAFF_DIRECTORY
+                            : ROUTES.ADMIN_USERS_DIRECTORY,
                         )
                       }
                       variant="outline"
@@ -330,153 +374,140 @@ const Dashboard = () => {
           </div>
         )}
 
-        {/* Change Requests Section */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {/* Change Requests Overview */}
-          <Card className="relative overflow-hidden bg-white border-0 shadow-lg">
-            <div className="absolute inset-0 opacity-50 bg-linear-to-br from-indigo-50 to-indigo-100" />
-            <CardHeader className="relative">
-              <div className="flex items-center gap-3 mb-2">
-                <div className="p-3 shadow-lg rounded-xl bg-linear-to-br from-indigo-500 to-indigo-600">
-                  <FileText className="w-6 h-6 text-white" />
-                </div>
-                <div>
-                  <CardTitle className="text-2xl">Change Requests</CardTitle>
-                  <CardDescription>Total submissions</CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="relative">
-              <div className="mb-2 text-5xl font-bold text-indigo-600">
-                {(stats?.change_requests.total || 0).toLocaleString()}
-              </div>
-              <p className="mb-4 text-sm text-slate-600">
-                Requests tracked in the system
-              </p>
-              <Button
-                onClick={() => navigate("/approvals")}
-                className="bg-indigo-600 hover:bg-indigo-700"
-              >
-                <Eye className="w-4 h-4 mr-2" />
-                View All Approvals
-              </Button>
-            </CardContent>
-          </Card>
-
-          {/* Change Requests Breakdown */}
-          <Card className="bg-white border-0 shadow-lg">
-            <CardHeader>
-              <CardTitle>Request Status Breakdown</CardTitle>
-              <CardDescription>Current status distribution</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="p-4 border rounded-lg bg-amber-50 border-amber-200">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2 rounded-lg bg-amber-500">
-                      <Clock className="w-5 h-5 text-white" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium text-slate-600">
-                        Pending
-                      </p>
-                      <p className="text-2xl font-bold text-amber-600">
-                        {stats?.change_requests.pending || 0}
-                      </p>
-                    </div>
+        {/* Change Requests Section (hidden without change request view access) */}
+        {canViewChangeRequests && changeRequests && (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {/* Change Requests Overview */}
+            <Card className="relative overflow-hidden bg-white border-0 shadow-lg">
+              <div className="absolute inset-0 opacity-50 bg-linear-to-br from-indigo-50 to-indigo-100" />
+              <CardHeader className="relative">
+                <div className="flex items-center gap-3 mb-2">
+                  <div className="p-3 shadow-lg rounded-xl bg-linear-to-br from-indigo-500 to-indigo-600">
+                    <FileText className="w-6 h-6 text-white" />
                   </div>
-                  <div className="text-xs text-right text-slate-500">
-                    {(
-                      ((stats?.change_requests.pending || 0) /
-                        (stats?.change_requests.total || 1)) *
-                      100
-                    ).toFixed(0)}
-                    %
+                  <div>
+                    <CardTitle className="text-2xl">Change Requests</CardTitle>
+                    <CardDescription>Total submissions</CardDescription>
                   </div>
                 </div>
+              </CardHeader>
+              <CardContent className="relative">
+                <div className="mb-2 text-5xl font-bold text-indigo-600">
+                  {formatNumberWithCommas(changeRequestTotal)}
+                </div>
+                <p className="mb-4 text-sm text-slate-600">
+                  Requests tracked in the system
+                </p>
                 <Button
-                  onClick={() => navigate("/approvals?status=pending")}
-                  variant="outline"
-                  size="sm"
-                  className="border-amber-300 text-amber-700 hover:bg-amber-100"
+                  onClick={() => navigate(ROUTES.APPROVALS)}
+                  className="bg-indigo-600 hover:bg-indigo-700"
                 >
-                  <Eye className="w-3 h-3 mr-2" />
-                  View Pending
+                  <Eye className="w-4 h-4 mr-2" />
+                  View All Approvals
                 </Button>
-              </div>
+              </CardContent>
+            </Card>
 
-              <div className="p-4 border border-green-200 rounded-lg bg-green-50">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2 bg-green-500 rounded-lg">
-                      <CheckCircle className="w-5 h-5 text-white" />
+            {/* Change Requests Breakdown */}
+            <Card className="bg-white border-0 shadow-lg">
+              <CardHeader>
+                <CardTitle>Request Status Breakdown</CardTitle>
+                <CardDescription>Current status distribution</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="p-4 border rounded-lg bg-amber-50 border-amber-200">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 rounded-lg bg-amber-500">
+                        <Clock className="w-5 h-5 text-white" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium text-slate-600">
+                          Pending
+                        </p>
+                        <p className="text-2xl font-bold text-amber-600">
+                          {formatNumberWithCommas(changeRequests.pending)}
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-sm font-medium text-slate-600">
-                        Approved
-                      </p>
-                      <p className="text-2xl font-bold text-green-600">
-                        {stats?.change_requests.approved || 0}
-                      </p>
+                    <div className="text-xs text-right text-slate-500">
+                      {shareOfRequests(changeRequests.pending)}
                     </div>
                   </div>
-                  <div className="text-xs text-right text-slate-500">
-                    {(
-                      ((stats?.change_requests.approved || 0) /
-                        (stats?.change_requests.total || 1)) *
-                      100
-                    ).toFixed(0)}
-                    %
-                  </div>
+                  <Button
+                    onClick={() => navigate(`${ROUTES.APPROVALS}`)}
+                    variant="outline"
+                    size="sm"
+                    className="border-amber-300 text-amber-700 hover:bg-amber-100"
+                  >
+                    <Eye className="w-3 h-3 mr-2" />
+                    View Pending
+                  </Button>
                 </div>
-                <Button
-                  onClick={() => navigate("/approvals?status=approved")}
-                  variant="outline"
-                  size="sm"
-                  className="border-green-300 text-green-700 hover:bg-green-100"
-                >
-                  <Eye className="w-3 h-3 mr-2" />
-                  View Approved
-                </Button>
-              </div>
 
-              <div className="p-4 border border-red-200 rounded-lg bg-red-50">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2 bg-red-500 rounded-lg">
-                      <XCircle className="w-5 h-5 text-white" />
+                <div className="p-4 border border-green-200 rounded-lg bg-green-50">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 bg-green-500 rounded-lg">
+                        <CheckCircle className="w-5 h-5 text-white" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium text-slate-600">
+                          Approved
+                        </p>
+                        <p className="text-2xl font-bold text-green-600">
+                          {formatNumberWithCommas(changeRequests.approved)}
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-sm font-medium text-slate-600">
-                        Rejected
-                      </p>
-                      <p className="text-2xl font-bold text-red-600">
-                        {stats?.change_requests.rejected || 0}
-                      </p>
+                    <div className="text-xs text-right text-slate-500">
+                      {shareOfRequests(changeRequests.approved)}
                     </div>
                   </div>
-                  <div className="text-xs text-right text-slate-500">
-                    {(
-                      ((stats?.change_requests.rejected || 0) /
-                        (stats?.change_requests.total || 1)) *
-                      100
-                    ).toFixed(0)}
-                    %
-                  </div>
+                  <Button
+                    onClick={() => navigate(`${ROUTES.APPROVALS}?status=approved`)}
+                    variant="outline"
+                    size="sm"
+                    className="border-green-300 text-green-700 hover:bg-green-100"
+                  >
+                    <Eye className="w-3 h-3 mr-2" />
+                    View Approved
+                  </Button>
                 </div>
-                <Button
-                  onClick={() => navigate("/approvals?status=rejected")}
-                  variant="outline"
-                  size="sm"
-                  className="border-red-300 text-red-700 hover:bg-red-100"
-                >
-                  <Eye className="w-3 h-3 mr-2" />
-                  View Rejected
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
+
+                <div className="p-4 border border-red-200 rounded-lg bg-red-50">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 bg-red-500 rounded-lg">
+                        <XCircle className="w-5 h-5 text-white" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium text-slate-600">
+                          Rejected
+                        </p>
+                        <p className="text-2xl font-bold text-red-600">
+                          {formatNumberWithCommas(changeRequests.rejected)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-xs text-right text-slate-500">
+                      {shareOfRequests(changeRequests.rejected)}
+                    </div>
+                  </div>
+                  <Button
+                    onClick={() => navigate(`${ROUTES.APPROVALS}?status=rejected`)}
+                    variant="outline"
+                    size="sm"
+                    className="border-red-300 text-red-700 hover:bg-red-100"
+                  >
+                    <Eye className="w-3 h-3 mr-2" />
+                    View Rejected
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        )}
       </div>
     </div>
   );

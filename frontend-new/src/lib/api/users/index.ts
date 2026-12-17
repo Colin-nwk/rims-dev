@@ -5,6 +5,8 @@ export type {
   UpdateUserDTO,
   AssignRoleDTO,
   UserFilters,
+  UserStatus,
+  UsersPage,
 } from "./types";
 
 export {
@@ -19,6 +21,7 @@ export {
   createUserSchema,
   updateUserSchema,
   assignRoleSchema,
+  MIN_PASSWORD_LENGTH,
 } from "./schemas";
 
 export type {

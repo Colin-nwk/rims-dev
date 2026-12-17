@@ -9,6 +9,7 @@ export {
   useStaffList,
   useStaff,
   useStaffIDCard,
+  useStaffPrintableIDCard,
   useCreateStaff,
   useUpdateStaff,
   useDeleteStaff,

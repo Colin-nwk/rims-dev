@@ -42,12 +42,12 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
 
         {/* Title */}
         <h3 className="mb-2 text-lg font-semibold text-slate-900">
-          Delete Staff Record
+          Request Staff Record Deletion
         </h3>
 
         {/* Message */}
         <p className="mb-4 text-sm text-slate-600">
-          Are you sure you want to delete the staff record for{" "}
+          Submit a request to delete the staff record for{" "}
           <span className="font-semibold text-slate-900">{fullName}</span>?
         </p>
 
@@ -82,8 +82,9 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
 
         {/* Warning Text */}
         <p className="mb-6 text-xs text-red-600">
-          This action cannot be undone. All data associated with this staff
-          member will be permanently removed.
+          The record is not deleted until an approver approves this request.
+          Once approved, all data associated with this staff member is
+          permanently removed and cannot be recovered.
         </p>
       </div>
 
@@ -98,7 +99,7 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
           disabled={isLoading}
         >
           <Trash2 className="w-4 h-4 mr-2" />
-          Delete Staff
+          Submit Deletion Request
         </Button>
       </ModalFooter>
     </Modal>

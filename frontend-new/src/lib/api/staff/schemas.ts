@@ -147,8 +147,10 @@ const baseStaffSchema = z.object({
     .optional()
     .or(z.literal("").transform(() => undefined)),
   step: z.string().optional(),
-  assigned_state: z.string().optional(),
-  prison: z.string().optional(),
+  posting_category: z.string().optional(),
+  posting_state_id: z.number().optional(),
+  zone_id: z.number().optional(),
+  prison: z.number().optional(),
 
   // Dates
   dob: z.string().optional(),
@@ -159,8 +161,6 @@ const baseStaffSchema = z.object({
   // Location
   state_of_origin: z.string().optional(),
   lga: z.string().optional(),
-  initial_command: z.string().optional(),
-  present_command: z.string().optional(),
 
   // Administrative
   file_no: z.string().optional(),
@@ -266,10 +266,11 @@ export type BasicInfoFormData = z.infer<typeof basicInfoSchema>;
 export const postingOriginSchema = z.object({
   state_of_origin: z.string().optional(),
   lga: z.string().optional(),
-  assigned_state: z.string().optional(),
-  prison: z.string().optional(),
-  initial_command: z.number().optional(),
-  present_command: z.number().optional(),
+  posting_category: z.string().optional(),
+  posting_state_id: z.number().optional(),
+  zone_id: z.number().optional(),
+  prison: z.number().optional(),
+  training_institute_id: z.number().optional(),
   command_post_date: z.string().optional(),
 });
 

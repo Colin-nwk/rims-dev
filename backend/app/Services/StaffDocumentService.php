@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\ChangeRequest;
+use App\Models\Staff;
 use App\Models\StaffDocument;
+use App\Support\ListPageSize;
 use Exception;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -125,6 +127,54 @@ class StaffDocumentService extends BaseService
     }
 
     /**
+     * Paginated list for the documents pages: only the staff columns a row shows, ranks and
+     * verifiers loaded up front (no query per row), and a capped page size.
+     *
+     * @return \Illuminate\Contracts\Pagination\LengthAwarePaginator
+     */
+    public function listPage(array $filters = [])
+    {
+        $page = StaffDocument::with([...Staff::listRowRelation(), 'verifier'])
+            ->filter($filters)
+            ->paginate(ListPageSize::from($filters));
+
+        Staff::trimListRowAppends($page->getCollection());
+        foreach ($page->getCollection() as $document) {
+            if ($document->verifier instanceof Staff) {
+                $document->verifier->setAppends([]);
+            }
+        }
+
+        return $page;
+    }
+
+    /**
+     * Number of documents per verification status for the same filters (status filter ignored).
+     *
+     * @return array{pending: int, verified: int, rejected: int, all: int}
+     */
+    public function statusCounts(array $filters): array
+    {
+        $filters = collect($filters)->except(['verification_status', 'sort', 'sort_dir', 'page', 'per_page'])->all();
+
+        $counts = StaffDocument::query()
+            ->filter($filters)
+            ->reorder()
+            ->selectRaw('verification_status, count(*) as total')
+            ->groupBy('verification_status')
+            ->pluck('total', 'verification_status');
+
+        $result = [
+            'pending' => (int) ($counts['pending'] ?? 0),
+            'verified' => (int) ($counts['verified'] ?? 0),
+            'rejected' => (int) ($counts['rejected'] ?? 0),
+        ];
+        $result['all'] = (int) $counts->sum();
+
+        return $result;
+    }
+
+    /**
      * List document records with filters and relationships
      *
      * @return \Illuminate\Contracts\Pagination\LengthAwarePaginator
@@ -155,15 +205,18 @@ class StaffDocumentService extends BaseService
     }
 
     /**
-     * Delete a file from storage
+     * Delete a file from storage once the surrounding transaction commits, so a rolled-back
+     * change never leaves a record pointing at a file that is already gone.
      */
-    protected function deleteFile(string $path): bool
+    protected function deleteFile(string $path): void
     {
-        if (Storage::disk('public')->exists($path)) {
-            return Storage::disk('public')->delete($path);
-        }
-
-        return false;
+        DB::afterCommit(function () use ($path): void {
+            try {
+                Storage::disk('public')->delete($path);
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        });
     }
 
     /**

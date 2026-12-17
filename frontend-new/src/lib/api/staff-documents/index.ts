@@ -1,6 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { staffDocumentService } from "./staffDocumentService";
-import type { QueryOptions } from "../types";
 import { changeRequestQueryKeys } from "../change-requests";
 import { dashboardQueryKeys } from "../dashboard";
 import type {
@@ -8,7 +12,9 @@ import type {
   CreateStaffDocumentDTO,
   RejectStaffDocumentDTO,
   StaffDocumentFilters,
+  StaffDocumentListOptions,
   UpdateStaffDocumentDTO,
+  UploadProgressCallback,
 } from "./types";
 
 export * from "./types";
@@ -17,19 +23,27 @@ export { staffDocumentService } from "./staffDocumentService";
 export const staffDocumentKeys = {
   all: ["staff-documents"] as const,
   lists: () => [...staffDocumentKeys.all, "list"] as const,
-  list: (filters?: StaffDocumentFilters & QueryOptions) =>
+  list: (filters?: StaffDocumentFilters & StaffDocumentListOptions) =>
     [...staffDocumentKeys.lists(), filters] as const,
   details: () => [...staffDocumentKeys.all, "detail"] as const,
   detail: (id: number) => [...staffDocumentKeys.details(), id] as const,
 };
 
+/** Paginated documents. Pass `with_counts: 1` to also get `status_counts` for the tabs. */
 export const useStaffDocuments = (
-  options?: QueryOptions,
+  options?: StaffDocumentListOptions,
   filters?: StaffDocumentFilters,
+  queryOptions?: { enabled?: boolean },
 ) => {
   return useQuery({
     queryKey: staffDocumentKeys.list({ ...options, ...filters }),
-    queryFn: () => staffDocumentService.getAll(options, filters),
+    // The abort signal cancels a request that a newer filter/page replaced
+    queryFn: ({ signal }) =>
+      staffDocumentService.getAll(options, filters, signal),
+    // Keep showing the previous page while the next one loads
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
+    ...queryOptions,
   });
 };
 
@@ -45,10 +59,15 @@ export const useCreateStaffDocument = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (data: CreateStaffDocumentDTO) =>
-      staffDocumentService.create(data),
+    mutationFn: ({
+      data,
+      onProgress,
+    }: {
+      data: CreateStaffDocumentDTO;
+      onProgress?: UploadProgressCallback;
+    }) => staffDocumentService.create(data, onProgress),
+    // Creates only open a change request; the list changes after approval
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: staffDocumentKeys.lists() });
       queryClient.invalidateQueries({ queryKey: changeRequestQueryKeys.all });
       queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
     },
@@ -59,13 +78,17 @@ export const useUpdateStaffDocument = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ id, data }: { id: number; data: UpdateStaffDocumentDTO }) =>
-      staffDocumentService.update(id, data),
-    onSuccess: (_response, variables) => {
-      queryClient.invalidateQueries({ queryKey: staffDocumentKeys.lists() });
-      queryClient.invalidateQueries({
-        queryKey: staffDocumentKeys.detail(variables.id),
-      });
+    mutationFn: ({
+      id,
+      data,
+      onProgress,
+    }: {
+      id: number;
+      data: UpdateStaffDocumentDTO;
+      onProgress?: UploadProgressCallback;
+    }) => staffDocumentService.update(id, data, onProgress),
+    // Updates only open a change request; the list changes after approval
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: changeRequestQueryKeys.all });
       queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
     },
@@ -77,8 +100,9 @@ export const useDeleteStaffDocument = () => {
 
   return useMutation({
     mutationFn: (id: number) => staffDocumentService.delete(id),
-    onSuccess: () => {
+    onSuccess: (_response, id) => {
       queryClient.invalidateQueries({ queryKey: staffDocumentKeys.lists() });
+      queryClient.removeQueries({ queryKey: staffDocumentKeys.detail(id) });
     },
   });
 };
@@ -87,10 +111,15 @@ export const useBulkCreateStaffDocuments = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (data: CreateBulkStaffDocumentsDTO) =>
-      staffDocumentService.bulkCreate(data),
+    mutationFn: ({
+      data,
+      onProgress,
+    }: {
+      data: CreateBulkStaffDocumentsDTO;
+      onProgress?: UploadProgressCallback;
+    }) => staffDocumentService.bulkCreate(data, onProgress),
+    // Bulk uploads only open change requests; the list changes after approval
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: staffDocumentKeys.lists() });
       queryClient.invalidateQueries({ queryKey: changeRequestQueryKeys.all });
       queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
     },
@@ -105,6 +134,8 @@ export const useVerifyStaffDocument = () => {
     onSuccess: (_response, id) => {
       queryClient.invalidateQueries({ queryKey: staffDocumentKeys.lists() });
       queryClient.invalidateQueries({ queryKey: staffDocumentKeys.detail(id) });
+      queryClient.invalidateQueries({ queryKey: changeRequestQueryKeys.all });
+      queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
     },
   });
 };
@@ -120,6 +151,8 @@ export const useRejectStaffDocument = () => {
       queryClient.invalidateQueries({
         queryKey: staffDocumentKeys.detail(variables.id),
       });
+      queryClient.invalidateQueries({ queryKey: changeRequestQueryKeys.all });
+      queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
     },
   });
 };

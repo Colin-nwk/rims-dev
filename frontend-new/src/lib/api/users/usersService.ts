@@ -1,5 +1,14 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { apiClient } from "../apiClient";
+import { changeRequestQueryKeys } from "../change-requests/changeRequestService";
+import { dashboardQueryKeys } from "../dashboard/dashboardService";
+import { rolesQueryKeys } from "../roles/rolesService";
 import type { ApiResponse, PaginatedResponse } from "../types";
 import type {
   AdminUser,
@@ -7,7 +16,12 @@ import type {
   UpdateUserDTO,
   AssignRoleDTO,
   UserFilters,
+  UsersPage,
 } from "./types";
+
+type UsersListResponse = ApiResponse<PaginatedResponse<AdminUser>> & {
+  meta?: { status_counts?: UsersPage["status_counts"] };
+};
 
 /**
  * Users Service
@@ -17,77 +31,47 @@ class UsersService {
   private readonly baseUrl = "/user/users";
 
   /**
-   * Get all users with pagination and filters
+   * One page of users (with per-status totals across every page)
    */
-  async getAll(filters: UserFilters = {}): Promise<PaginatedResponse<AdminUser>> {
+  async getAll(filters: UserFilters = {}, signal?: AbortSignal): Promise<UsersPage> {
     const params = new URLSearchParams();
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== "") params.append(key, String(value));
+    });
 
-    if (filters.search) params.append("search", filters.search);
-    if (filters.status) params.append("status", filters.status);
-    if (filters.page) params.append("page", String(filters.page));
-    if (filters.per_page) params.append("per_page", String(filters.per_page));
-
-    const response = await apiClient.get<ApiResponse<PaginatedResponse<AdminUser>>>(
-      `${this.baseUrl}?${params.toString()}`
-    );
-    return response.data.data;
+    const response = await apiClient.get<UsersListResponse>(`${this.baseUrl}?${params.toString()}`, { signal });
+    return { ...response.data.data, status_counts: response.data.meta?.status_counts };
   }
 
-  /**
-   * Get a single user by ID
-   */
   async getById(id: number): Promise<AdminUser> {
-    const response = await apiClient.get<AdminUser>(`${this.baseUrl}/${id}`);
-    return response.data;
+    const response = await apiClient.get<ApiResponse<AdminUser>>(`${this.baseUrl}/${id}`);
+    return response.data.data;
   }
 
-  /**
-   * Create a new user (goes through change request)
-   */
+  /** Create a new user (goes through change request) */
   async create(data: CreateUserDTO): Promise<{ message: string }> {
-    const response = await apiClient.post<ApiResponse<{ message: string }>>(
-      this.baseUrl,
-      data
-    );
+    const response = await apiClient.post<ApiResponse<{ message: string }>>(this.baseUrl, data);
     return response.data.data;
   }
 
-  /**
-   * Update a user (goes through change request)
-   */
+  /** Update a user (goes through change request) */
   async update(id: number, data: UpdateUserDTO): Promise<{ message: string }> {
-    const response = await apiClient.put<ApiResponse<{ message: string }>>(
-      `${this.baseUrl}/${id}`,
-      data
-    );
+    const response = await apiClient.put<ApiResponse<{ message: string }>>(`${this.baseUrl}/${id}`, data);
     return response.data.data;
   }
 
-  /**
-   * Delete a user
-   */
+  /** Request deletion of a user (goes through change request) */
   async delete(id: number): Promise<void> {
     await apiClient.delete(`${this.baseUrl}/${id}`);
   }
 
-  /**
-   * Assign a role to a user
-   */
   async assignRole(userId: number, data: AssignRoleDTO): Promise<AdminUser> {
-    const response = await apiClient.post<ApiResponse<AdminUser>>(
-      `${this.baseUrl}/${userId}/roles`,
-      data
-    );
+    const response = await apiClient.post<ApiResponse<AdminUser>>(`${this.baseUrl}/${userId}/roles`, data);
     return response.data.data;
   }
 
-  /**
-   * Remove a role from a user
-   */
   async removeRole(userId: number, roleId: number): Promise<AdminUser> {
-    const response = await apiClient.delete<ApiResponse<AdminUser>>(
-      `${this.baseUrl}/${userId}/roles/${roleId}`
-    );
+    const response = await apiClient.delete<ApiResponse<AdminUser>>(`${this.baseUrl}/${userId}/roles/${roleId}`);
     return response.data.data;
   }
 }
@@ -107,20 +91,38 @@ export const usersQueryKeys = {
 };
 
 /**
+ * A submitted create/update/delete is a pending change request: refresh the request
+ * lists, the pending badge, and the users list (its "pending" flags).
+ */
+function refreshAfterChangeRequest(queryClient: QueryClient) {
+  queryClient.invalidateQueries({ queryKey: changeRequestQueryKeys.all });
+  queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
+  queryClient.invalidateQueries({ queryKey: usersQueryKeys.lists() });
+}
+
+/** Role assignments change the user, the roles' holder counts, and maybe your own access. */
+function refreshAfterRoleChange(queryClient: QueryClient, updatedUser: AdminUser) {
+  queryClient.setQueryData(usersQueryKeys.detail(updatedUser.id), updatedUser);
+  queryClient.invalidateQueries({ queryKey: usersQueryKeys.lists() });
+  queryClient.invalidateQueries({ queryKey: rolesQueryKeys.all });
+  queryClient.invalidateQueries({ queryKey: ["auth"] });
+}
+
+/**
  * React Query Hooks
  */
 
-// Hook to fetch paginated users
+// Paginated users; keeps the previous page on screen while the next one loads
 export const useUsers = (filters: UserFilters = {}, enabled: boolean = true) => {
   return useQuery({
     queryKey: usersQueryKeys.list(filters),
-    queryFn: () => usersService.getAll(filters),
+    queryFn: ({ signal }) => usersService.getAll(filters, signal),
+    placeholderData: keepPreviousData,
     staleTime: 1000 * 60 * 2, // 2 minutes
     enabled,
   });
 };
 
-// Hook to fetch a single user
 export const useUser = (id: number, enabled: boolean = true) => {
   return useQuery({
     queryKey: usersQueryKeys.detail(id),
@@ -129,67 +131,43 @@ export const useUser = (id: number, enabled: boolean = true) => {
   });
 };
 
-// Hook to create a user
 export const useCreateUser = () => {
   const queryClient = useQueryClient();
-
   return useMutation({
     mutationFn: (data: CreateUserDTO) => usersService.create(data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: usersQueryKeys.all });
-    },
+    onSuccess: () => refreshAfterChangeRequest(queryClient),
   });
 };
 
-// Hook to update a user
 export const useUpdateUser = () => {
   const queryClient = useQueryClient();
-
   return useMutation({
-    mutationFn: ({ id, data }: { id: number; data: UpdateUserDTO }) =>
-      usersService.update(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: usersQueryKeys.all });
-    },
+    mutationFn: ({ id, data }: { id: number; data: UpdateUserDTO }) => usersService.update(id, data),
+    onSuccess: () => refreshAfterChangeRequest(queryClient),
   });
 };
 
-// Hook to delete a user
 export const useDeleteUser = () => {
   const queryClient = useQueryClient();
-
   return useMutation({
     mutationFn: (id: number) => usersService.delete(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: usersQueryKeys.all });
-    },
+    onSuccess: () => refreshAfterChangeRequest(queryClient),
   });
 };
 
-// Hook to assign a role to a user
 export const useAssignUserRole = () => {
   const queryClient = useQueryClient();
-
   return useMutation({
     mutationFn: ({ userId, roleId }: { userId: number; roleId: number }) =>
       usersService.assignRole(userId, { role_id: roleId }),
-    onSuccess: (updatedUser) => {
-      queryClient.invalidateQueries({ queryKey: usersQueryKeys.all });
-      queryClient.setQueryData(usersQueryKeys.detail(updatedUser.id), updatedUser);
-    },
+    onSuccess: (updatedUser) => refreshAfterRoleChange(queryClient, updatedUser),
   });
 };
 
-// Hook to remove a role from a user
 export const useRemoveUserRole = () => {
   const queryClient = useQueryClient();
-
   return useMutation({
-    mutationFn: ({ userId, roleId }: { userId: number; roleId: number }) =>
-      usersService.removeRole(userId, roleId),
-    onSuccess: (updatedUser) => {
-      queryClient.invalidateQueries({ queryKey: usersQueryKeys.all });
-      queryClient.setQueryData(usersQueryKeys.detail(updatedUser.id), updatedUser);
-    },
+    mutationFn: ({ userId, roleId }: { userId: number; roleId: number }) => usersService.removeRole(userId, roleId),
+    onSuccess: (updatedUser) => refreshAfterRoleChange(queryClient, updatedUser),
   });
 };

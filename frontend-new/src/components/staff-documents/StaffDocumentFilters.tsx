@@ -1,11 +1,14 @@
 import React from "react";
-import { Filter, RotateCcw, Search } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Filter } from "lucide-react";
+import { SearchField } from "@/components/ui/SearchField";
+import { FilterActions } from "@/components/ui/FilterActions";
+import { useDraftFilters } from "@/hooks/useDraftFilters";
+import { useGenericData } from "@/lib/api/statistics";
+import { PostingFilterFields } from "@/components/staff/PostingFilterFields";
+import type { PostingFilterValue } from "@/lib/helpers/postingLocation";
 import {
   type StaffDocumentFilters as StaffDocumentFiltersType,
   getStaffDocumentTypeSelectEntries,
-  getStaffDocumentStatusLabel,
-  getStaffDocumentTypeLabel,
 } from "@/lib/api/staff-documents";
 
 interface StaffDocumentFiltersProps {
@@ -14,187 +17,187 @@ interface StaffDocumentFiltersProps {
     filters: StaffDocumentFiltersType & { search?: string },
   ) => void;
   onClear: () => void;
-  showServiceNo?: boolean;
+  /** Show the "Posted To" location filters (admin view only). */
+  showLocation?: boolean;
+}
+
+const INPUT_CLASS =
+  "w-full px-3 py-2 text-sm transition-colors border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500";
+const LABEL_CLASS = "block mb-1 text-sm font-medium text-slate-700";
+
+/**
+ * "Posted To" filters. A separate component so the self-service page, which
+ * hides them, never loads the location lookups.
+ */
+function StaffDocumentLocationFilters({
+  value,
+  onChange,
+}: {
+  value: PostingFilterValue;
+  onChange: (next: PostingFilterValue) => void;
+}) {
+  const { data: genericData, isLoading: isLoadingGeneric } = useGenericData();
+
+  return (
+    <div className="grid grid-cols-1 gap-4 mt-4 md:grid-cols-2 lg:grid-cols-5">
+      <PostingFilterFields
+        value={value}
+        onChange={onChange}
+        genericData={genericData}
+        disabled={isLoadingGeneric}
+        allowNotPosted={false}
+      />
+    </div>
+  );
 }
 
 export function StaffDocumentFilters({
   filters,
   onFiltersChange,
   onClear,
-  showServiceNo = true,
+  showLocation = true,
 }: StaffDocumentFiltersProps) {
-  const [isExpanded, setIsExpanded] = React.useState(false);
 
-  function handleSearchChange(value: string) {
-    onFiltersChange({ ...filters, search: value });
-  }
+  // Edits stay in a draft until the user clicks Search
+  const { draft, setDraft, submit, hasPendingChanges } = useDraftFilters(
+    filters,
+    onFiltersChange,
+  );
 
-  function handleFilterChange(
+  const handleSearchChange = (value: string) => {
+    setDraft((prev) => ({ ...prev, search: value || undefined }));
+  };
+
+  const handleFilterChange = (
     key: keyof StaffDocumentFiltersType,
     value: string,
-  ) {
-    onFiltersChange({ ...filters, [key]: value || undefined });
-  }
+  ) => {
+    setDraft((prev) => ({ ...prev, [key]: value || undefined }));
+  };
 
   const documentTypeFilterOptions = React.useMemo(
     () =>
-      getStaffDocumentTypeSelectEntries(filters.document_type).map((entry) => (
+      getStaffDocumentTypeSelectEntries(draft.document_type).map((entry) => (
         <option key={entry.key} value={entry.value}>
           {entry.label}
         </option>
       )),
-    [filters.document_type],
+    [draft.document_type],
   );
 
-  const hasActiveFilters =
-    !!filters.search ||
-    !!filters.document_type ||
-    !!filters.expires_at_from ||
-    !!filters.expires_at_to ||
-    (!!filters.service_no && showServiceNo);
+  const postingValue: PostingFilterValue = {
+    posting_category:
+      draft.posting_category as PostingFilterValue["posting_category"],
+    zone_id: draft.zone_id,
+    posting_state_id: draft.posting_state_id,
+    prison: draft.prison,
+    training_institute_id: draft.training_institute_id,
+  };
+
+  const handlePostingChange = (next: PostingFilterValue) => {
+    setDraft((prev) => ({
+      ...prev,
+      posting_category: undefined,
+      zone_id: undefined,
+      posting_state_id: undefined,
+      prison: undefined,
+      training_institute_id: undefined,
+      ...next,
+    }));
+  };
+
+  const hasActiveFilters = Object.values(filters).some(
+    (val) => val !== undefined && val !== "",
+  );
+
+  // Count active filters
+  const activeFilterCount = Object.values(filters).filter(
+    (val) => val !== undefined && val !== "",
+  ).length;
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
-      <div className="flex flex-col sm:flex-row gap-3 mb-4">
-        <div className="flex-1 relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search by document name, notes, or service number..."
-            value={filters.search || ""}
-            onChange={(event) => handleSearchChange(event.target.value)}
-            className="w-full pl-10 pr-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors"
-          />
-        </div>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            onClick={() => setIsExpanded(!isExpanded)}
-            className="flex items-center gap-2"
-          >
-            <Filter className="w-4 h-4" />
-            {isExpanded ? "Hide Filters" : "Show Filters"}
-            {hasActiveFilters && !isExpanded && (
-              <span className="ml-1 px-1.5 py-0.5 text-xs bg-ncos-green-600 text-white rounded-full">
-                {Object.values(filters).filter(Boolean).length}
-              </span>
-            )}
-          </Button>
-          {hasActiveFilters && (
-            <Button
-              variant="outline"
-              onClick={onClear}
-              className="flex items-center gap-2 text-red-600 hover:text-red-700 hover:bg-red-50"
-            >
-              <RotateCcw className="w-4 h-4" />
-              Clear
-            </Button>
+    <div className="p-4 bg-white border rounded-lg shadow-sm border-slate-200">
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-2">
+          <Filter className="w-5 h-5 text-slate-600" />
+          <h3 className="font-medium text-slate-900">Filters</h3>
+          {activeFilterCount > 0 && (
+            <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-ncos-green-100 text-ncos-green-800">
+              {activeFilterCount} active
+            </span>
           )}
         </div>
       </div>
 
-      {isExpanded && (
-        <div className="pt-4 border-t border-slate-200">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {showServiceNo && (
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                  Service Number
-                </label>
-                <input
-                  type="text"
-                  placeholder="Enter service number"
-                  value={filters.service_no || ""}
-                  onChange={(event) =>
-                    handleFilterChange("service_no", event.target.value)
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors text-sm"
-                />
-              </div>
-            )}
+      <form onSubmit={submit}>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-5">
+          {/* Search */}
+          <SearchField
+            className="md:col-span-2"
+            value={draft.search}
+            onChange={handleSearchChange}
+            placeholder={
+              showLocation
+                ? "Search by name, service no, document name, notes..."
+                : "Search by document name, notes..."
+            }
+          />
 
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Document Type
-              </label>
-              <select
-                value={filters.document_type || ""}
-                onChange={(event) =>
-                  handleFilterChange("document_type", event.target.value)
-                }
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors text-sm"
-              >
-                <option value="">All Types</option>
-                {documentTypeFilterOptions}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Expiry Date From
-              </label>
-              <input
-                type="date"
-                value={filters.expires_at_from || ""}
-                onChange={(event) =>
-                  handleFilterChange("expires_at_from", event.target.value)
-                }
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Expiry Date To
-              </label>
-              <input
-                type="date"
-                value={filters.expires_at_to || ""}
-                onChange={(event) =>
-                  handleFilterChange("expires_at_to", event.target.value)
-                }
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500 transition-colors text-sm"
-              />
-            </div>
+          {/* Document Type */}
+          <div>
+            <label className={LABEL_CLASS}>Document Type</label>
+            <select
+              value={draft.document_type || ""}
+              onChange={(e) =>
+                handleFilterChange("document_type", e.target.value)
+              }
+              className={INPUT_CLASS}
+            >
+              <option value="">All Types</option>
+              {documentTypeFilterOptions}
+            </select>
           </div>
 
-          {(hasActiveFilters || filters.verification_status) && (
-            <div className="mt-4 pt-4 border-t border-slate-200">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium text-slate-700">
-                  Active Filters:
-                </span>
-                {filters.verification_status && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
-                    Status:{" "}
-                    {getStaffDocumentStatusLabel(filters.verification_status)}
-                  </span>
-                )}
-                {filters.service_no && showServiceNo && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-ncos-green-100 text-ncos-green-800">
-                    Service: {filters.service_no}
-                  </span>
-                )}
-                {filters.document_type && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-                    Type: {getStaffDocumentTypeLabel(filters.document_type)}
-                  </span>
-                )}
-                {filters.expires_at_from && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
-                    Expiry from: {filters.expires_at_from}
-                  </span>
-                )}
-                {filters.expires_at_to && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-orange-100 text-orange-800">
-                    Expiry to: {filters.expires_at_to}
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
+          {/* Expiry range */}
+          <div>
+            <label className={LABEL_CLASS}>Expiry Date From</label>
+            <input
+              type="date"
+              value={draft.expires_at_from || ""}
+              onChange={(e) =>
+                handleFilterChange("expires_at_from", e.target.value)
+              }
+              className={INPUT_CLASS}
+            />
+          </div>
+
+          <div>
+            <label className={LABEL_CLASS}>Expiry Date To</label>
+            <input
+              type="date"
+              value={draft.expires_at_to || ""}
+              onChange={(e) =>
+                handleFilterChange("expires_at_to", e.target.value)
+              }
+              className={INPUT_CLASS}
+            />
+          </div>
         </div>
-      )}
+
+        {/* Posted To (+ sub-filters) on its own line */}
+        {showLocation && (
+          <StaffDocumentLocationFilters
+            value={postingValue}
+            onChange={handlePostingChange}
+          />
+        )}
+
+        <FilterActions
+          showReset={hasActiveFilters}
+          onReset={onClear}
+          hasPendingChanges={hasPendingChanges}
+        />
+      </form>
     </div>
   );
 }

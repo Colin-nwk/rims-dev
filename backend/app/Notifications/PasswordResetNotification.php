@@ -30,7 +30,11 @@ class PasswordResetNotification extends Notification
             ? $notifiable->service_no
             : $notifiable->email;
 
-        $url = "{$this->resetUrl}?token={$this->token}&".($this->userType === 'staff' ? "service_no={$identifier}" : "email={$identifier}");
+        // Encode the parameters: an email such as "a+b@x.com" would otherwise arrive as "a b@x.com".
+        $url = $this->resetUrl.'?'.http_build_query([
+            'token' => $this->token,
+            ($this->userType === 'staff' ? 'service_no' : 'email') => $identifier,
+        ]);
 
         $typeLabel = $this->userType === 'staff' ? 'Staff' : 'User';
         $name = $notifiable->name ?? $notifiable->first_name ?? $typeLabel;

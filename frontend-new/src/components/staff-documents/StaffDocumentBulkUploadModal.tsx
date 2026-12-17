@@ -1,40 +1,61 @@
 import { useState } from "react";
-import { Field, FieldArray, Form, Formik } from "formik";
+import { Field, FieldArray, Form, Formik, type FormikHelpers } from "formik";
 import { toFormikValidationSchema } from "zod-formik-adapter";
+import { toast } from "react-toastify";
 import {
+  AlertTriangle,
   Calendar,
   ChevronLeft,
   FileText,
   Loader2,
   Plus,
-  Search,
   Trash2,
   Upload,
 } from "lucide-react";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
+import { DirtyReporter } from "@/components/ui/DirtyReporter";
 import {
   type BulkStaffDocumentFormItem,
+  type BulkStaffDocumentResult,
   type CreateBulkStaffDocumentsDTO,
+  type UploadProgressCallback,
   bulkStaffDocumentSchema,
   getStaffDocumentTypeSelectEntries,
 } from "@/lib/api/staff-documents";
-import { type Staff, useStaffList } from "@/lib/api/staff";
-import { getFileUrl } from "@/lib/api";
+import { type Staff } from "@/lib/api/staff";
+import { applyServerFieldErrors, getErrorMessage } from "@/lib/api/errors";
+import { StaffPicker } from "./StaffPicker";
+import { UploadProgressBar } from "./UploadProgressBar";
 
 interface StaffDocumentBulkUploadModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (data: CreateBulkStaffDocumentsDTO) => void;
+  /**
+   * Resolves with the server result; rows listed in `errors` failed and stay
+   * in the form. Rejects with the API error when nothing was submitted.
+   */
+  onSubmit: (
+    data: CreateBulkStaffDocumentsDTO,
+    onProgress?: UploadProgressCallback,
+  ) => Promise<BulkStaffDocumentResult>;
   isLoading?: boolean;
   serviceNo?: string;
   isStaffMode?: boolean;
 }
 
+/** A form row, plus the server's message when this row failed to upload. */
+type BulkFormRow = BulkStaffDocumentFormItem & { upload_error?: string };
+
 interface BulkUploadFormValues {
   service_no: string;
-  documents: BulkStaffDocumentFormItem[];
+  documents: BulkFormRow[];
 }
+
+const DISCARD_PROMPT = "You have unsaved changes. Discard them?";
+
+const INPUT_CLASS =
+  "w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500";
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -43,13 +64,15 @@ function formatFileSize(bytes: number): string {
   return `${(kb / 1024).toFixed(1)} MB`;
 }
 
-const emptyDocument: BulkStaffDocumentFormItem = {
+const emptyDocument: BulkFormRow = {
   document_type: "",
   document_name: "",
   notes: "",
   expires_at: "",
   file: undefined,
 };
+
+const validationSchema = toFormikValidationSchema(bulkStaffDocumentSchema);
 
 export function StaffDocumentBulkUploadModal({
   isOpen,
@@ -64,54 +87,89 @@ export function StaffDocumentBulkUploadModal({
   );
   const [selectedStaff, setSelectedStaff] = useState<Staff | null>(null);
   const [staffSearch, setStaffSearch] = useState("");
-
-  const { data: staffData, isLoading: isSearchingStaff } = useStaffList(
-    { page: 1, per_page: 10, search: staffSearch },
-    {},
-    { enabled: !isStaffMode && stage === "search" && staffSearch.length >= 2 },
-  );
+  const [isDirty, setIsDirty] = useState(false);
+  // undefined: not uploading; null: uploading, size unknown
+  const [uploadProgress, setUploadProgress] = useState<
+    number | null | undefined
+  >(undefined);
 
   const initialValues: BulkUploadFormValues = {
     service_no: serviceNo || selectedStaff?.service_no || "",
     documents: [emptyDocument],
   };
 
-  function handleStaffSelect(staff: Staff) {
-    setSelectedStaff(staff);
-    setStage("form");
-  }
-
   function handleBackToSearch() {
+    if (isDirty && !window.confirm(DISCARD_PROMPT)) return;
     setSelectedStaff(null);
     setStage("search");
   }
 
-  function handleClose() {
+  function closeForm() {
     setStage(isStaffMode ? "form" : "search");
     setSelectedStaff(null);
     setStaffSearch("");
+    setIsDirty(false);
+    setUploadProgress(undefined);
     onClose();
   }
 
-  function handleSubmit(values: BulkUploadFormValues) {
+  /** X, backdrop, Escape and Cancel: confirm before throwing away edits. */
+  function handleRequestClose() {
+    if (isLoading) return;
+    if (isDirty && !window.confirm(DISCARD_PROMPT)) return;
+    closeForm();
+  }
+
+  async function handleSubmit(
+    values: BulkUploadFormValues,
+    helpers: FormikHelpers<BulkUploadFormValues>,
+  ) {
     const resolvedServiceNo = serviceNo || selectedStaff?.service_no || "";
-    onSubmit({
-      service_no: resolvedServiceNo,
-      documents: values.documents.map((doc) => ({
-        document_type:
-          doc.document_type as CreateBulkStaffDocumentsDTO["documents"][number]["document_type"],
-        document_name: doc.document_name,
-        notes: doc.notes || undefined,
-        expires_at: doc.expires_at || undefined,
-        file: doc.file as File,
-      })),
-    });
+    setUploadProgress(0);
+    try {
+      const result = await onSubmit(
+        {
+          service_no: resolvedServiceNo,
+          documents: values.documents.map((doc) => ({
+            document_type:
+              doc.document_type as CreateBulkStaffDocumentsDTO["documents"][number]["document_type"],
+            document_name: doc.document_name,
+            notes: doc.notes || undefined,
+            expires_at: doc.expires_at || undefined,
+            file: doc.file as File,
+          })),
+        },
+        setUploadProgress,
+      );
+
+      if (result.errors.length === 0) {
+        closeForm();
+        return;
+      }
+
+      // Keep only the rows that failed; the server's index is the submit order.
+      const failedRows: BulkFormRow[] = result.errors
+        .filter((failure) => values.documents[failure.index])
+        .map((failure) => ({
+          ...values.documents[failure.index],
+          upload_error: failure.error,
+        }));
+      helpers.setTouched({}, false);
+      helpers.setValues({ ...values, documents: failedRows }, false);
+    } catch (error) {
+      applyServerFieldErrors(error, helpers);
+      toast.error(getErrorMessage(error, "Failed to submit bulk upload"));
+    } finally {
+      setUploadProgress(undefined);
+    }
   }
 
   return (
     <Modal
       isOpen={isOpen}
-      onClose={handleClose}
+      onClose={handleRequestClose}
+      closeOnBackdrop={!isLoading}
+      closeOnEscape={!isLoading}
       title={
         stage === "search" ? "Select Staff Member" : "Bulk Upload Documents"
       }
@@ -123,94 +181,30 @@ export function StaffDocumentBulkUploadModal({
       size="xl"
     >
       {stage === "search" && !isStaffMode ? (
-        <div className="space-y-4">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Search by name or service number..."
-              value={staffSearch}
-              onChange={(event) => setStaffSearch(event.target.value)}
-              className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500"
-              autoFocus
-            />
-          </div>
-
-          <div className="max-h-96 overflow-y-auto">
-            {isSearchingStaff ? (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="w-6 h-6 text-ncos-green-600 animate-spin" />
-              </div>
-            ) : staffSearch.length < 2 ? (
-              <div className="text-center py-12 text-slate-500">
-                <Search className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-                <p>Enter at least 2 characters to search</p>
-              </div>
-            ) : staffData?.data && staffData.data.length > 0 ? (
-              <div className="space-y-2">
-                {staffData.data.map((staff) => (
-                  <button
-                    key={staff.service_no}
-                    onClick={() => handleStaffSelect(staff)}
-                    className="w-full p-4 border border-slate-200 rounded-lg hover:border-ncos-green-500 hover:bg-ncos-green-50 transition-colors text-left"
-                  >
-                    <div className="flex items-center gap-3">
-                      {staff.photo ? (
-                        <img
-                          src={getFileUrl(staff.photo)}
-                          alt={`${staff.surname} ${staff.first_name}`}
-                          className="w-12 h-12 rounded-full object-cover border-2 border-slate-200"
-                          onError={(e) => {
-                            e.currentTarget.style.display = "none";
-                            const fallback = e.currentTarget.nextElementSibling;
-                            if (fallback)
-                              (fallback as HTMLElement).style.display = "flex";
-                          }}
-                        />
-                      ) : null}
-                      <div
-                        className={`w-12 h-12 rounded-full bg-ncos-green-100 text-ncos-green-700 flex items-center justify-center font-semibold border-2 border-ncos-green-200 ${staff.photo ? "hidden" : ""}`}
-                      >
-                        {staff.surname[0]}
-                        {staff.first_name[0]}
-                      </div>
-                      <div className="flex-1">
-                        <p className="font-medium text-slate-900">
-                          {staff.surname} {staff.first_name}{" "}
-                          {staff.other_names || ""}
-                        </p>
-                        <div className="flex items-center gap-2 text-sm text-slate-500">
-                          <span>{staff.service_no}</span>
-                          <span>•</span>
-                          <span>{staff.present_rank_name}</span>
-                        </div>
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="text-center py-12 text-slate-500">
-                <Search className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-                <p>No staff found</p>
-                <p className="text-sm mt-1">Try a different search term</p>
-              </div>
-            )}
-          </div>
-        </div>
+        <StaffPicker
+          search={staffSearch}
+          onSearchChange={setStaffSearch}
+          onSelect={(staff) => {
+            setSelectedStaff(staff);
+            setStage("form");
+          }}
+        />
       ) : (
         <Formik
           initialValues={initialValues}
-          validationSchema={toFormikValidationSchema(bulkStaffDocumentSchema)}
+          validationSchema={validationSchema}
           onSubmit={handleSubmit}
           enableReinitialize
         >
-          {({ values, errors, touched, setFieldValue }) => (
+          {({ values, errors, touched, setFieldValue, dirty }) => (
             <Form className="space-y-6">
+              <DirtyReporter dirty={dirty} onChange={setIsDirty} />
+
               {selectedStaff && !isStaffMode && (
                 <button
                   type="button"
                   onClick={handleBackToSearch}
+                  disabled={isLoading}
                   className="flex items-center gap-2 text-sm text-slate-600 hover:text-ncos-green-600 transition-colors"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -245,7 +239,7 @@ export function StaffDocumentBulkUploadModal({
                         type="button"
                         variant="outline"
                         onClick={() => push({ ...emptyDocument })}
-                        disabled={values.documents.length >= 10}
+                        disabled={values.documents.length >= 10 || isLoading}
                         className="w-full sm:w-auto"
                       >
                         <Plus className="w-4 h-4 mr-2" />
@@ -262,11 +256,21 @@ export function StaffDocumentBulkUploadModal({
                         {}) as Partial<
                         Record<keyof BulkStaffDocumentFormItem, boolean>
                       >;
+                      const fieldError = (
+                        field: keyof BulkStaffDocumentFormItem,
+                      ) =>
+                        docErrors[field] && docTouched[field]
+                          ? docErrors[field]
+                          : undefined;
 
                       return (
                         <div
                           key={`doc-${index}`}
-                          className="p-4 border border-slate-200 rounded-xl space-y-4"
+                          className={`p-4 border rounded-xl space-y-4 ${
+                            doc.upload_error
+                              ? "border-red-300 bg-red-50/40"
+                              : "border-slate-200"
+                          }`}
                         >
                           <div className="flex items-center justify-between">
                             <h4 className="text-sm font-semibold text-slate-700">
@@ -276,6 +280,7 @@ export function StaffDocumentBulkUploadModal({
                               <button
                                 type="button"
                                 onClick={() => remove(index)}
+                                disabled={isLoading}
                                 className="inline-flex items-center gap-1 text-xs text-red-600 hover:text-red-700"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -283,6 +288,13 @@ export function StaffDocumentBulkUploadModal({
                               </button>
                             )}
                           </div>
+
+                          {doc.upload_error && (
+                            <div className="flex items-start gap-2 p-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg">
+                              <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+                              <span>Upload failed: {doc.upload_error}</span>
+                            </div>
+                          )}
 
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
@@ -293,26 +305,22 @@ export function StaffDocumentBulkUploadModal({
                               <Field
                                 as="select"
                                 name={`documents.${index}.document_type`}
-                                className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500"
+                                className={INPUT_CLASS}
                               >
                                 <option value="">Select document type</option>
                                 {getStaffDocumentTypeSelectEntries(
                                   doc.document_type,
                                 ).map((entry) => (
-                                  <option
-                                    key={entry.key}
-                                    value={entry.value}
-                                  >
+                                  <option key={entry.key} value={entry.value}>
                                     {entry.label}
                                   </option>
                                 ))}
                               </Field>
-                              {docErrors.document_type &&
-                                docTouched.document_type && (
-                                  <p className="mt-1 text-sm text-red-600">
-                                    {docErrors.document_type}
-                                  </p>
-                                )}
+                              {fieldError("document_type") && (
+                                <p className="mt-1 text-sm text-red-600">
+                                  {fieldError("document_type")}
+                                </p>
+                              )}
                             </div>
 
                             <div>
@@ -324,15 +332,15 @@ export function StaffDocumentBulkUploadModal({
                               <Field
                                 name={`documents.${index}.document_name`}
                                 type="text"
+                                maxLength={255}
                                 placeholder="Enter document name"
-                                className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500"
+                                className={INPUT_CLASS}
                               />
-                              {docErrors.document_name &&
-                                docTouched.document_name && (
-                                  <p className="mt-1 text-sm text-red-600">
-                                    {docErrors.document_name}
-                                  </p>
-                                )}
+                              {fieldError("document_name") && (
+                                <p className="mt-1 text-sm text-red-600">
+                                  {fieldError("document_name")}
+                                </p>
+                              )}
                             </div>
 
                             <div>
@@ -343,8 +351,13 @@ export function StaffDocumentBulkUploadModal({
                               <Field
                                 name={`documents.${index}.expires_at`}
                                 type="date"
-                                className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500"
+                                className={INPUT_CLASS}
                               />
+                              {fieldError("expires_at") && (
+                                <p className="mt-1 text-sm text-red-600">
+                                  {fieldError("expires_at")}
+                                </p>
+                              )}
                             </div>
 
                             <div>
@@ -354,9 +367,15 @@ export function StaffDocumentBulkUploadModal({
                               <Field
                                 name={`documents.${index}.notes`}
                                 type="text"
+                                maxLength={1000}
                                 placeholder="Optional notes"
-                                className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500"
+                                className={INPUT_CLASS}
                               />
+                              {fieldError("notes") && (
+                                <p className="mt-1 text-sm text-red-600">
+                                  {fieldError("notes")}
+                                </p>
+                              )}
                             </div>
                           </div>
 
@@ -366,10 +385,10 @@ export function StaffDocumentBulkUploadModal({
                               File <span className="text-red-500">*</span>
                             </label>
                             <div className="flex items-center justify-between gap-4 border border-dashed border-slate-300 rounded-lg px-4 py-3 bg-slate-50">
-                              <div className="flex items-center gap-3">
-                                <FileText className="w-5 h-5 text-slate-400" />
-                                <div>
-                                  <p className="text-sm font-medium text-slate-700">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <FileText className="w-5 h-5 text-slate-400 shrink-0" />
+                                <div className="min-w-0">
+                                  <p className="text-sm font-medium text-slate-700 truncate">
                                     {doc.file
                                       ? doc.file.name
                                       : "No file selected"}
@@ -381,12 +400,13 @@ export function StaffDocumentBulkUploadModal({
                                   )}
                                 </div>
                               </div>
-                              <label className="text-sm font-medium text-ncos-green-700 hover:text-ncos-green-800 cursor-pointer">
-                                Select File
+                              <label className="text-sm font-medium text-ncos-green-700 hover:text-ncos-green-800 cursor-pointer shrink-0">
+                                {doc.file ? "Change File" : "Select File"}
                                 <input
                                   type="file"
                                   className="hidden"
                                   accept=".pdf,.jpg,.jpeg,.png"
+                                  disabled={isLoading}
                                   onChange={(event) => {
                                     const file = event.currentTarget.files?.[0];
                                     if (file) {
@@ -395,13 +415,14 @@ export function StaffDocumentBulkUploadModal({
                                         file,
                                       );
                                     }
+                                    event.currentTarget.value = "";
                                   }}
                                 />
                               </label>
                             </div>
-                            {docErrors.file && docTouched.file && (
+                            {fieldError("file") && (
                               <p className="mt-1 text-sm text-red-600">
-                                {docErrors.file}
+                                {fieldError("file")}
                               </p>
                             )}
                           </div>
@@ -414,7 +435,7 @@ export function StaffDocumentBulkUploadModal({
                         type="button"
                         variant="outline"
                         onClick={() => push({ ...emptyDocument })}
-                        disabled={values.documents.length >= 10}
+                        disabled={values.documents.length >= 10 || isLoading}
                       >
                         <Plus className="w-4 h-4 mr-2" />
                         Add Another Document
@@ -427,11 +448,15 @@ export function StaffDocumentBulkUploadModal({
                 )}
               </FieldArray>
 
+              {isLoading && uploadProgress !== undefined && (
+                <UploadProgressBar progress={uploadProgress} />
+              )}
+
               <ModalFooter>
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={handleClose}
+                  onClick={handleRequestClose}
                   disabled={isLoading}
                 >
                   Cancel

@@ -22,12 +22,23 @@ class StaffPostingService {
   async getAll(
     options?: QueryOptions,
     filters?: StaffPostingFilters,
+    signal?: AbortSignal,
   ): Promise<PaginatedResponse<StaffPosting>> {
     const params = { ...options, ...filters };
     const response = await apiClient.get<{
       data: PaginatedResponse<StaffPosting>;
-    }>(this.baseUrl, { params });
+    }>(this.baseUrl, { params, signal });
     return response.data.data;
+  }
+
+  /**
+   * Get the full posting history of one staff member (newest first)
+   */
+  async getByStaff(serviceNo: string): Promise<StaffPosting[]> {
+    const response = await apiClient.get<ApiResponse<StaffPosting[]>>(
+      `/staff/${encodeURIComponent(serviceNo)}/postings`,
+    );
+    return response.data.data ?? [];
   }
 
   /**

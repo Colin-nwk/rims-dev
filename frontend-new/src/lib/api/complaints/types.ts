@@ -9,6 +9,7 @@ export const COMPLAINT_CATEGORIES = [
   "Leave",
   "Workplace",
   "IT",
+  "Profile Update",
   "Other",
 ] as const;
 export type ComplaintCategory = (typeof COMPLAINT_CATEGORIES)[number];
@@ -39,6 +40,10 @@ export interface ComplaintMessage {
   sender_type: string;
   content: string;
   is_internal: boolean;
+  /** A note written by the system ("Ticket resolved by …"), shown as a banner. */
+  is_system: boolean;
+  /** Sent by the person looking at it (the server compares type and id). */
+  is_own: boolean;
   created_at: string;
   updated_at: string;
   // Appended attributes
@@ -47,19 +52,8 @@ export interface ComplaintMessage {
   timestamp: string;
 }
 
-// Creator info (Staff who created the complaint)
-export interface ComplaintCreator {
-  id: number;
-  service_no: string;
-  surname: string;
-  first_name: string;
-  other_names?: string;
-  email?: string;
-  photo?: string;
-}
-
-// Main Complaint Model
-export interface Complaint {
+/** A ticket as shown in the list: no messages are sent with it. */
+export interface ComplaintSummary {
   id: number;
   subject: string;
   category: ComplaintCategory;
@@ -67,17 +61,50 @@ export interface Complaint {
   status: ComplaintStatus;
   created_by: number;
   created_by_name: string;
-  creator?: ComplaintCreator;
-  messages: ComplaintMessage[];
+  /** Filed by the person looking at it. */
+  is_mine?: boolean;
+  /** Has messages the person has not seen yet (list only). */
+  is_unread?: boolean;
   created_at: string;
   updated_at: string;
 }
+
+// Main Complaint Model (a ticket with its thread)
+export interface Complaint extends ComplaintSummary {
+  messages: ComplaintMessage[];
+}
+
+/** Tickets per status for the current filters, across all pages. */
+export type ComplaintStatusCounts = Record<"all" | ComplaintStatus, number>;
 
 // DTO for creating a complaint
 export interface CreateComplaintDTO {
   subject: string;
   category: ComplaintCategory;
   priority?: ComplaintPriority;
+  /** The first message of the ticket. */
+  message: string;
+}
+
+/** Answer to sending a message. */
+export interface AddMessageResult {
+  message: ComplaintMessage;
+  status: ComplaintStatus;
+  updated_at: string;
+}
+
+/** Answer to changing the status; message is the system note, when the status changed. */
+export interface UpdateStatusResult {
+  status: ComplaintStatus;
+  updated_at: string;
+  message: ComplaintMessage | null;
+}
+
+/** Answer to polling an open ticket: only what is newer than the last message held. */
+export interface ComplaintUpdates {
+  messages: ComplaintMessage[];
+  status: ComplaintStatus;
+  updated_at: string;
 }
 
 // DTO for updating complaint status
@@ -98,6 +125,10 @@ export interface ComplaintFilters {
   priority?: ComplaintPriority | string;
   mine?: boolean;
   search?: string;
+  /** Created on or after this day (YYYY-MM-DD). */
+  created_from?: string;
+  /** Created on or before this day (YYYY-MM-DD). */
+  created_to?: string;
 }
 
 // Helper to get priority color class
@@ -143,6 +174,8 @@ export function getComplaintCategoryColor(category: ComplaintCategory): string {
       return "bg-amber-100 text-amber-700";
     case "IT":
       return "bg-cyan-100 text-cyan-700";
+    case "Profile Update":
+      return "bg-rose-100 text-rose-700";
     case "Other":
       return "bg-slate-100 text-slate-600";
     default:

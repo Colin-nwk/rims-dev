@@ -5,6 +5,7 @@ import type {
   StaffLoginRequest,
   LoginResponse,
   User,
+  SessionResponse,
   ConfirmServiceNumberRequest,
   ConfirmServiceNumberResponse,
   SetPasswordRequest,
@@ -18,18 +19,40 @@ import type { ApiResponse, ApiError } from "@/lib/api/types";
 
 const AUTH_QUERY_KEY = "auth";
 
+const SESSION_REFRESH_MS = 1000 * 60 * 5; // 5 minutes
+
+/**
+ * Current user, roles and permissions, read fresh from the server.
+ * localStorage only seeds the first render (no flash); the query refetches on
+ * mount, window focus, reconnect and every few minutes, and is invalidated on 403.
+ */
+export function useAuthSession() {
+  const isAuthenticated = authService.isAuthenticated();
+
+  return useQuery<SessionResponse, ApiError>({
+    queryKey: [AUTH_QUERY_KEY, "session"],
+    queryFn: () => authService.fetchSession(),
+    enabled: isAuthenticated,
+    initialData: () =>
+      isAuthenticated && authService.getUser()
+        ? authService.getStoredSession()
+        : undefined,
+    initialDataUpdatedAt: 0,
+    retry: false,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    refetchInterval: SESSION_REFRESH_MS,
+  });
+}
+
 /**
  * Hook for getting current authenticated user
  * Only runs if user is authenticated
  */
 export function useAuthUser() {
-  return useQuery<User | null, ApiError>({
-    queryKey: [AUTH_QUERY_KEY, "user"],
-    queryFn: () => authService.getUser(),
-    enabled: authService.isAuthenticated(),
-    retry: false,
-    staleTime: 1000 * 60 * 10, // 10 minutes
-  });
+  const { data, isLoading, ...rest } = useAuthSession();
+  return { ...rest, isLoading, data: (data?.user ?? null) as User | null };
 }
 
 /**
@@ -143,12 +166,8 @@ export function useStaffResetPassword() {
  * Only runs if user is authenticated
  */
 export function usePermissions() {
-  return useQuery<string[], never>({
-    queryKey: [AUTH_QUERY_KEY, "permissions"],
-    queryFn: () => authService.getPermissions(),
-    enabled: authService.isAuthenticated(),
-    staleTime: Infinity, // Permissions don't change during session
-  });
+  const { data } = useAuthSession();
+  return { data: data?.permissions ?? [] };
 }
 
 /**
@@ -156,12 +175,8 @@ export function usePermissions() {
  * Only runs if user is authenticated
  */
 export function useRoles() {
-  return useQuery<string[], never>({
-    queryKey: [AUTH_QUERY_KEY, "roles"],
-    queryFn: () => authService.getRoles(),
-    enabled: authService.isAuthenticated(),
-    staleTime: Infinity, // Roles don't change during session
-  });
+  const { data } = useAuthSession();
+  return { data: data?.roles ?? [] };
 }
 
 /**

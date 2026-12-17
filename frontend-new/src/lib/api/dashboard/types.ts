@@ -12,15 +12,20 @@ export interface DashboardStaffDistributions {
   training_schools: StaffDistributionMap;
 }
 
+/**
+ * Dashboard figures. Sections the admin may not view are left out by the server:
+ * `staff`/`staff_distributions` need staff.view, `users` needs user.view, and
+ * `change_requests` (limited to the admin's scope) needs change_request.view or view_all.
+ */
 export interface DashboardStats {
-  staff: {
+  staff?: {
     total: number;
     active: number;
   };
-  users: {
+  users?: {
     total: number;
   };
-  change_requests: {
+  change_requests?: {
     total: number;
     pending: number;
     approved: number;

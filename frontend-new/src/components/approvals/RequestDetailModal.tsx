@@ -8,20 +8,26 @@ import {
   getTypeColor,
   getIdentifier,
   formatChangeRequestFieldForDisplay,
+  formatChangeRequestFieldLabel,
 } from "@/lib/api/change-requests";
 import { FilePreviewLink } from "@/components/file-preview-link/FilePreviewLink";
+import { DetailsStatus } from "./DetailsStatus";
+import { isDetailsPending, type DetailsState } from "./detailsState";
 import { User, FileText, Clock, CheckCircle, AlertCircle } from "lucide-react";
 
 interface RequestDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   request: ChangeRequest | null;
+  /** Set while the request's details are being fetched (summary rows). */
+  detailsState?: DetailsState;
 }
 
 export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
   isOpen,
   onClose,
   request,
+  detailsState,
 }) => {
   if (!request) return null;
 
@@ -53,15 +59,8 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
   };
 
   // Format data key for display
-  const formatKey = (key: string): string => {
-    // Remove any prefix before the last dot
-    const cleanKey = key.includes(".") ? key.split(".").pop() || key : key;
-    return cleanKey
-      .replace(/_/g, " ")
-      .replace(/([A-Z])/g, " $1")
-      .replace(/^./, (str) => str.toUpperCase())
-      .trim();
-  };
+  const formatKey = (key: string): string =>
+    formatChangeRequestFieldLabel(key, request.model_type);
 
   // Check if a string looks like an ISO date
   const isISODateString = (value: string): boolean => {
@@ -379,10 +378,26 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
         )}
 
         {/* Data Changes */}
+        {detailsState && isDetailsPending(detailsState) ? (
+          <DetailsStatus state={detailsState} />
+        ) : (
         <div>
           <h4 className="mb-3 text-sm font-semibold text-slate-900">
-            {request.type === "CREATE" ? "New Data" : "Proposed Changes"}
+            {request.type === "CREATE"
+              ? "New Data"
+              : request.type === "DELETE"
+                ? "Record to be Deleted"
+                : "Proposed Changes"}
           </h4>
+
+          {request.type === "DELETE" && (
+            <div className="mb-3 p-3 rounded-lg bg-red-50 border border-red-200">
+              <p className="text-xs text-red-700">
+                <strong>Warning:</strong> Approving this request will
+                permanently delete the record. This cannot be undone.
+              </p>
+            </div>
+          )}
 
           {/* Info banner when model data is missing for UPDATE/SENSITIVE */}
           {(request.type === "UPDATE" || request.type === "SENSITIVE") &&
@@ -397,8 +412,8 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
 
           <div className="overflow-hidden border rounded-lg bg-slate-50 border-slate-200">
             <div className="max-h-96 overflow-y-auto p-4">
-              {request.type === "CREATE" ? (
-                // For CREATE requests, show simple grid
+              {request.type === "CREATE" || request.type === "DELETE" ? (
+                // For CREATE/DELETE requests, show simple grid
                 <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
                   {Object.entries(request.data).map(([key, value]) => {
                     const filePath = isFileLinkKey(key)
@@ -626,6 +641,7 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
             </div>
           </div>
         </div>
+        )}
 
         {/* Actions */}
         <ModalFooter>

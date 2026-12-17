@@ -17,7 +17,7 @@ trait AuthorizesScopedAccess
      */
     public function getStateId(): ?int
     {
-        return $this->state_id ?? $this->assigned_state ?? null; // Adjust based on column name
+        return $this->state_id ?? $this->posting_state_id ?? null;
     }
 
     /**

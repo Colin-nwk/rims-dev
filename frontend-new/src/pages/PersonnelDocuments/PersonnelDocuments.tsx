@@ -2,8 +2,6 @@ import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
-  CheckCircle,
-  Clock,
   Download,
   FileText,
   Loader2,
@@ -14,75 +12,33 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Pagination } from "@/components/ui/pagination";
+import { ListErrorState } from "@/components/ui/ListErrorState";
 import {
   StaffDocumentBulkUploadModal,
   StaffDocumentDeleteModal,
   StaffDocumentFilters,
   StaffDocumentFormModal,
   StaffDocumentRejectModal,
+  StaffDocumentStatusSummary,
   StaffDocumentVerifyModal,
   StaffDocumentViewModal,
   StaffDocumentsTable,
 } from "@/components/staff-documents";
 import {
-  type CreateBulkStaffDocumentsDTO,
-  type CreateStaffDocumentFormData,
   type StaffDocument,
   type StaffDocumentFilters as StaffDocumentFiltersType,
   type StaffDocumentStatus,
-  type UpdateStaffDocumentFormData,
-  useBulkCreateStaffDocuments,
-  useCreateStaffDocument,
-  useDeleteStaffDocument,
-  useDownloadStaffDocument,
   useRejectStaffDocument,
   useStaffDocuments,
-  useUpdateStaffDocument,
   useVerifyStaffDocument,
-  useViewStaffDocument,
 } from "@/lib/api/staff-documents";
+import { getErrorMessage } from "@/lib/api/errors";
+import { useStaffDocumentActions } from "@/hooks/useStaffDocumentActions";
 import { formatNumberWithCommas } from "@/lib/utils";
-import {
-  fetchAllDataAndExport,
-  type ColumnMapping,
-} from "@/lib/helpers/excel-export";
+import type { ColumnMapping } from "@/lib/helpers/excel-export";
 
-function createBlobUrl(blob: Blob, mimeType?: string): string {
-  const fileBlob =
-    mimeType && blob.type !== mimeType
-      ? new Blob([blob], { type: mimeType })
-      : blob;
-  return window.URL.createObjectURL(fileBlob);
-}
-
-function triggerDownload(url: string, filename: string) {
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-}
-
-function getFileExtensionFromMimeType(mimeType?: string | null): string {
-  switch (mimeType) {
-    case "application/pdf":
-      return "pdf";
-    case "image/jpeg":
-      return "jpg";
-    case "image/png":
-      return "png";
-    default:
-      return "file";
-  }
-}
-
-function buildFallbackFilename(document: StaffDocument): string {
-  const hasExtension = document.document_name.includes(".");
-  if (hasExtension) return document.document_name;
-  const extension = getFileExtensionFromMimeType(document.mime_type);
-  return `${document.document_name}.${extension}`;
-}
+/** The list endpoint's per_page cap. */
+const EXPORT_PAGE_SIZE = 500;
 
 const PersonnelDocuments = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -92,7 +48,6 @@ const PersonnelDocuments = () => {
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10);
   const [filters, setFilters] = useState<StaffDocumentFiltersType>({});
-  const [selectedRows, setSelectedRows] = useState<number[]>([]);
   const [isExporting, setIsExporting] = useState(false);
 
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -120,32 +75,16 @@ const PersonnelDocuments = () => {
     [baseFilters, activeTab],
   );
 
-  const { data, isLoading, isFetching, refetch } = useStaffDocuments(
-    { page, per_page: perPage },
-    effectiveFilters,
-  );
+  // One request returns the page and the tab counts (status_counts)
+  const { data, isLoading, isFetching, isError, error, refetch } =
+    useStaffDocuments(
+      { page, per_page: perPage, with_counts: 1 },
+      effectiveFilters,
+    );
 
-  const pendingStats = useStaffDocuments(
-    { page: 1, per_page: 1 },
-    { ...baseFilters, verification_status: "pending" },
-  );
-  const verifiedStats = useStaffDocuments(
-    { page: 1, per_page: 1 },
-    { ...baseFilters, verification_status: "verified" },
-  );
-  const rejectedStats = useStaffDocuments(
-    { page: 1, per_page: 1 },
-    { ...baseFilters, verification_status: "rejected" },
-  );
-
-  const createDocument = useCreateStaffDocument();
-  const updateDocument = useUpdateStaffDocument();
-  const deleteDocument = useDeleteStaffDocument();
-  const bulkCreateDocuments = useBulkCreateStaffDocuments();
+  const actions = useStaffDocumentActions();
   const verifyDocument = useVerifyStaffDocument();
   const rejectDocument = useRejectStaffDocument();
-  const viewDocumentFile = useViewStaffDocument();
-  const downloadDocumentFile = useDownloadStaffDocument();
 
   const handleFiltersChange = (newFilters: StaffDocumentFiltersType) => {
     if (newFilters.service_no !== serviceNoFromUrl) {
@@ -170,13 +109,7 @@ const PersonnelDocuments = () => {
 
   const handleTabChange = (status: StaffDocumentStatus) => {
     setActiveTab(status);
-    setSelectedRows([]);
     setPage(1);
-  };
-
-  const handlePageChange = (newPage: number) => {
-    setPage(newPage);
-    setSelectedRows([]);
   };
 
   const handleCreate = () => {
@@ -211,91 +144,18 @@ const PersonnelDocuments = () => {
     setIsRejectModalOpen(true);
   };
 
-  const handleFormSubmit = (
-    formData: CreateStaffDocumentFormData | UpdateStaffDocumentFormData,
-    documentId?: number,
-  ) => {
-    if (documentId) {
-      const updateData = formData as UpdateStaffDocumentFormData;
-      updateDocument.mutate(
-        {
-          id: documentId,
-          data: {
-            ...updateData,
-            document_type: updateData.document_type || undefined,
-          },
-        },
-        {
-          onSuccess: () => {
-            toast.success("Document update submitted for approval");
-            setIsFormModalOpen(false);
-            setSelectedDocument(null);
-            setIsEditMode(false);
-            refetch();
-          },
-          onError: (error) => {
-            toast.error(error?.message || "Failed to submit document update");
-          },
-        },
-      );
-      return;
-    }
-
-    const createData = formData as CreateStaffDocumentFormData;
-    if (!createData.document_type || !createData.file) {
-      toast.error("Document type and file are required");
-      return;
-    }
-    createDocument.mutate(
-      {
-        service_no: createData.service_no,
-        document_type: createData.document_type,
-        document_name: createData.document_name,
-        file: createData.file,
-        notes: createData.notes,
-        expires_at: createData.expires_at,
-      },
-      {
-        onSuccess: () => {
-          toast.success("Document submitted for approval");
-          setIsFormModalOpen(false);
-          setSelectedDocument(null);
-          refetch();
-        },
-        onError: (error) => {
-          toast.error(error?.message || "Failed to submit document");
-        },
-      },
-    );
+  const closeFormModal = () => {
+    setIsFormModalOpen(false);
+    setSelectedDocument(null);
+    setIsEditMode(false);
   };
 
-  const handleBulkUpload = (payload: CreateBulkStaffDocumentsDTO) => {
-    bulkCreateDocuments.mutate(payload, {
-      onSuccess: () => {
-        toast.success("Bulk document upload submitted for approval");
-        setIsBulkModalOpen(false);
-        refetch();
-      },
-      onError: (error) => {
-        toast.error(error?.message || "Failed to submit bulk upload");
-      },
-    });
-  };
-
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!selectedDocument) return;
-
-    deleteDocument.mutate(selectedDocument.id, {
-      onSuccess: () => {
-        toast.success("Document deleted successfully");
-        setIsDeleteModalOpen(false);
-        setSelectedDocument(null);
-        refetch();
-      },
-      onError: (error) => {
-        toast.error(error?.message || "Failed to delete document");
-      },
-    });
+    if (await actions.removeDocument(selectedDocument)) {
+      setIsDeleteModalOpen(false);
+      setSelectedDocument(null);
+    }
   };
 
   const handleConfirmVerify = () => {
@@ -306,58 +166,23 @@ const PersonnelDocuments = () => {
         toast.success("Document verified successfully");
         setIsVerifyModalOpen(false);
         setSelectedDocument(null);
-        refetch();
       },
-      onError: (error) => {
-        toast.error(error?.message || "Failed to verify document");
+      onError: (mutationError) => {
+        toast.error(getErrorMessage(mutationError, "Failed to verify document"));
       },
     });
   };
 
-  const handleConfirmReject = (reason: string) => {
+  /** Errors propagate to the reject modal, which keeps the typed reason. */
+  const handleConfirmReject = async (reason: string) => {
     if (!selectedDocument) return;
-
-    rejectDocument.mutate(
-      { id: selectedDocument.id, data: { reason } },
-      {
-        onSuccess: () => {
-          toast.success("Document rejected successfully");
-          setIsRejectModalOpen(false);
-          setSelectedDocument(null);
-          refetch();
-        },
-        onError: (error) => {
-          toast.error(error?.message || "Failed to reject document");
-        },
-      },
-    );
-  };
-
-  const handleViewFile = (document: StaffDocument) => {
-    viewDocumentFile.mutate(document.id, {
-      onSuccess: ({ blob, mimeType }) => {
-        const fileUrl = createBlobUrl(blob, mimeType);
-        window.open(fileUrl, "_blank", "noopener,noreferrer");
-        setTimeout(() => URL.revokeObjectURL(fileUrl), 1000);
-      },
-      onError: (error) => {
-        toast.error(error?.message || "Failed to open document");
-      },
+    await rejectDocument.mutateAsync({
+      id: selectedDocument.id,
+      data: { reason },
     });
-  };
-
-  const handleDownloadFile = (document: StaffDocument) => {
-    downloadDocumentFile.mutate(document.id, {
-      onSuccess: ({ blob, filename, mimeType }) => {
-        const fileUrl = createBlobUrl(blob, mimeType);
-        const fallbackName = buildFallbackFilename(document);
-        triggerDownload(fileUrl, filename || fallbackName);
-        setTimeout(() => URL.revokeObjectURL(fileUrl), 1000);
-      },
-      onError: (error) => {
-        toast.error(error?.message || "Failed to download document");
-      },
-    });
+    toast.success("Document rejected successfully");
+    setIsRejectModalOpen(false);
+    setSelectedDocument(null);
   };
 
   const handleExport = async () => {
@@ -378,25 +203,22 @@ const PersonnelDocuments = () => {
     ];
 
     // Only include these specific columns in the export
-    const includeColumns = [
-      "staff.service_no",
-      "staff.surname",
-      "staff.first_name",
-      "staff.present_rank_name",
-      "document_type",
-      "document_name",
-      "verification_status",
-      "notes",
-      "expires_at",
-      "created_at",
-    ];
+    const includeColumns = columnMappings.map((mapping) => mapping.key);
 
     try {
+      // Loaded on demand so exceljs isn't fetched until someone exports
+      const { fetchAllDataAndExport } = await import(
+        "@/lib/helpers/excel-export"
+      );
       const result = await fetchAllDataAndExport(
         "/staff-documents",
         "Personnel_Documents",
-        effectiveFilters as Record<string, string | undefined>,
-        5000,
+        Object.fromEntries(
+          Object.entries(effectiveFilters)
+            .filter(([, value]) => value !== undefined && value !== "")
+            .map(([key, value]) => [key, String(value)]),
+        ),
+        EXPORT_PAGE_SIZE,
         undefined,
         undefined,
         columnMappings,
@@ -409,8 +231,10 @@ const PersonnelDocuments = () => {
       } else {
         toast.error("Failed to export personnel documents");
       }
-    } catch {
-      toast.error("An error occurred while exporting");
+    } catch (exportError) {
+      toast.error(
+        getErrorMessage(exportError, "An error occurred while exporting"),
+      );
     } finally {
       setIsExporting(false);
     }
@@ -419,11 +243,9 @@ const PersonnelDocuments = () => {
   const documentsData = data?.data || [];
   const totalPages = data?.last_page || 1;
   const currentPage = data?.current_page || 1;
-
-  const pendingTotal = pendingStats.data?.total || 0;
-  const verifiedTotal = verifiedStats.data?.total || 0;
-  const rejectedTotal = rejectedStats.data?.total || 0;
-  const totalCount = pendingTotal + verifiedTotal + rejectedTotal;
+  // No counts after an error, so a failed load never reads as "0 documents"
+  const statusCounts = isError ? undefined : data?.status_counts;
+  const activeTabCount = statusCounts?.[activeTab] ?? 0;
 
   return (
     <div>
@@ -452,7 +274,7 @@ const PersonnelDocuments = () => {
               <Button
                 variant="outline"
                 onClick={handleExport}
-                disabled={totalCount === 0 || isExporting}
+                disabled={activeTabCount === 0 || isExporting}
               >
                 {isExporting ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
@@ -492,104 +314,19 @@ const PersonnelDocuments = () => {
             </div>
           )}
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-4">
-            <div className="bg-white rounded-xl border border-slate-200 p-4 flex items-center gap-3">
-              <div className="p-2.5 rounded-lg bg-slate-100">
-                <FileText className="w-5 h-5 text-slate-600" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold text-slate-900">
-                  {totalCount}
-                </p>
-                <p className="text-xs text-slate-500">Total Documents</p>
-              </div>
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-4 flex items-center gap-3">
-              <div className="p-2.5 rounded-lg bg-emerald-100">
-                <CheckCircle className="w-5 h-5 text-emerald-600" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold text-emerald-600">
-                  {verifiedTotal}
-                </p>
-                <p className="text-xs text-slate-500">Verified</p>
-              </div>
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-4 flex items-center gap-3">
-              <div className="p-2.5 rounded-lg bg-amber-100">
-                <Clock className="w-5 h-5 text-amber-600" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold text-amber-600">
-                  {pendingTotal}
-                </p>
-                <p className="text-xs text-slate-500">Pending</p>
-              </div>
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-4 flex items-center gap-3">
-              <div className="p-2.5 rounded-lg bg-red-100">
-                <XCircle className="w-5 h-5 text-red-600" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold text-red-600">
-                  {rejectedTotal}
-                </p>
-                <p className="text-xs text-slate-500">Rejected</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="mb-4">
-            <div className="flex flex-wrap gap-1 p-1 bg-white border rounded-lg shadow-sm border-slate-200">
-              {(
-                ["pending", "verified", "rejected"] as StaffDocumentStatus[]
-              ).map((status) => {
-                const isActive = activeTab === status;
-                const count =
-                  status === "pending"
-                    ? pendingTotal
-                    : status === "verified"
-                      ? verifiedTotal
-                      : rejectedTotal;
-
-                return (
-                  <button
-                    key={status}
-                    onClick={() => handleTabChange(status)}
-                    className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-all ${
-                      isActive
-                        ? "bg-ncos-green-900 text-white shadow-sm"
-                        : "text-slate-600 hover:bg-slate-100"
-                    }`}
-                  >
-                    {status === "pending" && <Clock className="w-4 h-4" />}
-                    {status === "verified" && (
-                      <CheckCircle className="w-4 h-4" />
-                    )}
-                    {status === "rejected" && <XCircle className="w-4 h-4" />}
-                    {status.charAt(0).toUpperCase() + status.slice(1)}
-                    {count > 0 && (
-                      <span
-                        className={`px-2 py-0.5 text-xs font-semibold rounded-full ${
-                          isActive
-                            ? "bg-white/20 text-white"
-                            : "bg-slate-100 text-slate-700"
-                        }`}
-                      >
-                        {count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <StaffDocumentStatusSummary
+            counts={statusCounts}
+            activeTab={activeTab}
+            onTabChange={handleTabChange}
+          />
 
           <div className="flex items-center justify-between gap-4 text-sm text-slate-600">
             <div>
               Total:{" "}
               <span className="font-semibold text-slate-900">
-                {formatNumberWithCommas(data?.total as number)}
+                {isError || data?.total === undefined
+                  ? "—"
+                  : formatNumberWithCommas(data.total)}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -624,74 +361,66 @@ const PersonnelDocuments = () => {
           />
         </div>
 
-        {selectedRows.length > 0 && (
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 mb-4 border rounded-xl bg-ncos-green-50 border-ncos-green-200">
-            <span className="text-sm font-medium text-ncos-green-900">
-              {selectedRows.length} document(s) selected
-            </span>
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setSelectedRows([])}
-                className="flex-1 sm:flex-none"
-              >
-                Clear Selection
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() => toast.info("Bulk delete is not implemented yet")}
-                className="flex-1 sm:flex-none"
-              >
-                Delete Selected
-              </Button>
-            </div>
+        {isError ? (
+          <div className="mb-4">
+            <ListErrorState
+              error={error}
+              onRetry={() => refetch()}
+              isRetrying={isFetching}
+              subject="documents"
+            />
           </div>
-        )}
+        ) : (
+          <>
+            {/* Table: dimmed while a new page or filter loads */}
+            <div
+              className={`mb-4 transition-opacity ${
+                isFetching && !isLoading ? "opacity-60" : ""
+              }`}
+              aria-busy={isFetching}
+            >
+              <StaffDocumentsTable
+                data={documentsData}
+                isLoading={isLoading}
+                onView={handleView}
+                onDownload={actions.downloadFile}
+                onEdit={handleEdit}
+                onDelete={handleDelete}
+                onVerify={handleVerify}
+                onReject={handleReject}
+                isDownloadPending={actions.isDownloadPending}
+              />
+            </div>
 
-        <div className="mb-4">
-          <StaffDocumentsTable
-            data={documentsData}
-            isLoading={isLoading}
-            onView={handleView}
-            onDownload={handleDownloadFile}
-            onEdit={handleEdit}
-            onDelete={handleDelete}
-            onVerify={handleVerify}
-            onReject={handleReject}
-            selectedRows={selectedRows}
-            onSelectRows={setSelectedRows}
-          />
-        </div>
-
-        {!isLoading && totalPages > 1 && (
-          <Pagination
-            currentPage={currentPage}
-            totalPages={totalPages}
-            onPageChange={handlePageChange}
-            isLoading={isFetching}
-          />
+            {!isLoading && totalPages > 1 && (
+              <Pagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                onPageChange={setPage}
+                isLoading={isFetching}
+              />
+            )}
+          </>
         )}
 
         <StaffDocumentFormModal
+          key={isEditMode && selectedDocument ? selectedDocument.id : "new"}
           isOpen={isFormModalOpen}
-          onClose={() => {
-            setIsFormModalOpen(false);
-            setSelectedDocument(null);
-            setIsEditMode(false);
-          }}
-          onSubmit={handleFormSubmit}
+          onClose={closeFormModal}
+          onSubmit={actions.submitDocument}
           document={isEditMode ? selectedDocument : null}
-          isLoading={createDocument.isPending || updateDocument.isPending}
-          onViewFile={handleViewFile}
+          isLoading={actions.isSubmitting}
+          onViewFile={actions.viewFile}
+          isViewFilePending={
+            !!selectedDocument && actions.isViewPending(selectedDocument.id)
+          }
         />
 
         <StaffDocumentBulkUploadModal
           isOpen={isBulkModalOpen}
           onClose={() => setIsBulkModalOpen(false)}
-          onSubmit={handleBulkUpload}
-          isLoading={bulkCreateDocuments.isPending}
+          onSubmit={actions.submitBulk}
+          isLoading={actions.isBulkSubmitting}
         />
 
         <StaffDocumentViewModal
@@ -701,8 +430,15 @@ const PersonnelDocuments = () => {
             setSelectedDocument(null);
           }}
           document={selectedDocument}
-          onViewFile={handleViewFile}
-          onDownloadFile={handleDownloadFile}
+          onViewFile={actions.viewFile}
+          onDownloadFile={actions.downloadFile}
+          isViewFilePending={
+            !!selectedDocument && actions.isViewPending(selectedDocument.id)
+          }
+          isDownloadFilePending={
+            !!selectedDocument &&
+            actions.isDownloadPending(selectedDocument.id)
+          }
         />
 
         <StaffDocumentDeleteModal
@@ -713,7 +449,7 @@ const PersonnelDocuments = () => {
           }}
           onConfirm={handleConfirmDelete}
           document={selectedDocument}
-          isLoading={deleteDocument.isPending}
+          isLoading={actions.isDeleting}
         />
 
         <StaffDocumentVerifyModal

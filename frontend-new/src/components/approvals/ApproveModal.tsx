@@ -8,8 +8,11 @@ import {
   getTypeColor,
   getIdentifier,
   formatChangeRequestFieldForDisplay,
+  formatChangeRequestFieldLabel,
 } from "@/lib/api/change-requests";
 import { FilePreviewLink } from "@/components/file-preview-link/FilePreviewLink";
+import { DetailsStatus } from "./DetailsStatus";
+import { isDetailsPending, type DetailsState } from "./detailsState";
 
 interface ApproveModalProps {
   isOpen: boolean;
@@ -17,6 +20,8 @@ interface ApproveModalProps {
   request: ChangeRequest | null;
   onConfirm: () => void;
   isLoading?: boolean;
+  /** Set while the request's details are being fetched; approving waits for them. */
+  detailsState?: DetailsState;
 }
 
 export const ApproveModal: React.FC<ApproveModalProps> = ({
@@ -25,6 +30,7 @@ export const ApproveModal: React.FC<ApproveModalProps> = ({
   request,
   onConfirm,
   isLoading = false,
+  detailsState,
 }) => {
   if (!request) return null;
 
@@ -46,15 +52,8 @@ export const ApproveModal: React.FC<ApproveModalProps> = ({
   };
 
   // Format key for display
-  const formatKey = (key: string): string => {
-    // Remove any prefix before the last dot
-    const cleanKey = key.includes(".") ? key.split(".").pop() || key : key;
-    return cleanKey
-      .replace(/_/g, " ")
-      .replace(/([A-Z])/g, " $1")
-      .replace(/^./, (str) => str.toUpperCase())
-      .trim();
-  };
+  const formatKey = (key: string): string =>
+    formatChangeRequestFieldLabel(key, request.model_type);
 
   const formatValue = (value: unknown): string => {
     if (value === null || value === undefined) return "-";
@@ -258,11 +257,23 @@ export const ApproveModal: React.FC<ApproveModalProps> = ({
         </div>
 
         {/* Changes Preview */}
+        {detailsState && isDetailsPending(detailsState) ? (
+          <DetailsStatus state={detailsState} />
+        ) : (
         <div>
           <h4 className="text-sm font-semibold text-slate-800 mb-3 flex items-center gap-2">
             <CheckCircle className="w-4 h-4 text-emerald-600" />
             Changes to be Applied ({changesCount})
           </h4>
+
+          {request.type === "DELETE" && (
+            <div className="mb-3 p-2.5 rounded-lg bg-red-50 border border-red-200">
+              <p className="text-xs text-red-700">
+                <strong>Warning:</strong> Approving will permanently delete
+                this record. This cannot be undone.
+              </p>
+            </div>
+          )}
 
           {/* Info banner when model data is missing */}
           {(request.type === "UPDATE" || request.type === "SENSITIVE") &&
@@ -416,6 +427,7 @@ export const ApproveModal: React.FC<ApproveModalProps> = ({
             </div>
           </div>
         </div>
+        )}
       </div>
 
       <ModalFooter>
@@ -424,7 +436,7 @@ export const ApproveModal: React.FC<ApproveModalProps> = ({
         </Button>
         <Button
           onClick={onConfirm}
-          disabled={isLoading}
+          disabled={isLoading || isDetailsPending(detailsState)}
           isLoading={isLoading}
           className="bg-emerald-600 hover:bg-emerald-700"
         >

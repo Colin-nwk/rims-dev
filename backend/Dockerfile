@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y \
     zip \
     unzip \
     nginx \
-    && docker-php-ext-install pdo_mysql mbstring exif pcntl bcmath gd zip
+    && docker-php-ext-install pdo_mysql mbstring exif pcntl bcmath gd zip opcache     && pecl install redis     && docker-php-ext-enable redis
 
 # Install Composer
 COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
@@ -32,6 +32,10 @@ RUN chown -R www-data:www-data /var/www \
 
 # Copy nginx configuration
 COPY docker/nginx.conf /etc/nginx/sites-available/default
+
+# PHP settings (OPcache, upload limits) and PHP-FPM pool sizing
+COPY docker/php/rims.ini /usr/local/etc/php/conf.d/zz-rims.ini
+COPY docker/php-fpm-pool.conf /usr/local/etc/php-fpm.d/zz-rims.conf
 
 # Expose port
 EXPOSE 80

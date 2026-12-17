@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests;
 
+use App\Models\StaffDocument;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpdateStaffDocumentRequest extends FormRequest
 {
@@ -18,7 +20,7 @@ class UpdateStaffDocumentRequest extends FormRequest
     {
         return [
             'service_no' => ['sometimes', 'string', 'exists:staff,service_no'],
-            'document_type' => ['sometimes', 'string', 'in:birth_certificate,confirmation_certificate,national_id,passport,appointment_letter,promotion_letter,transfer_letter,other'],
+            'document_type' => ['sometimes', 'string', Rule::in(StaffDocument::DOCUMENT_TYPES)],
             'document_name' => ['sometimes', 'string', 'max:255'],
             'file' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:10240'], // 10MB max
             'notes' => ['nullable', 'string', 'max:1000'],

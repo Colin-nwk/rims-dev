@@ -2,16 +2,21 @@
 
 namespace App\Http\Requests;
 
+use App\Traits\NormalizesRoleScope;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateRoleRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
+    use NormalizesRoleScope;
+
     public function authorize(): bool
     {
-        return true;
+        return $this->user()?->can('role.edit') ?? false;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        $this->normalizeRoleScope();
     }
 
     public function rules(): array
@@ -24,7 +29,15 @@ class UpdateRoleRequest extends FormRequest
             'zone_id' => 'nullable|exists:zones,id',
             'scopeless' => 'boolean',
             'permissions' => 'array',
-            'permissions.*' => 'exists:permissions,id',
+            'permissions.*' => 'integer|distinct|exists:permissions,id',
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'slug.prohibited' => 'A role\'s slug cannot be changed after it is created.',
         ];
     }
 }

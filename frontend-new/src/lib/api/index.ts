@@ -26,7 +26,7 @@ export {
   useGenderStats,
   useMaritalStatusStats,
   useStateOfOriginStats,
-  useAssignedStateStats,
+  usePostingStateStats,
   useRankStats,
   useEducationTypeStats,
   useAppointmentTrends,

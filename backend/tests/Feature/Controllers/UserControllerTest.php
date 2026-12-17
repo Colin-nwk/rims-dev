@@ -10,6 +10,14 @@ class UserControllerTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        foreach (['user.view', 'user.create', 'user.delete'] as $ability) {
+            \Illuminate\Support\Facades\Gate::define($ability, fn () => true);
+        }
+    }
+
     public function test_unauthenticated_user_cannot_access_user_routes()
     {
         $response = $this->postJson('/api/v1/user/users', []);
@@ -57,10 +65,30 @@ class UserControllerTest extends TestCase
         $this->assertDatabaseMissing('users', ['email' => 'new@test.com']);
     }
 
+    public function test_store_accepts_five_character_lowercase_password_but_rejects_four()
+    {
+        $this->actingAs(User::factory()->create());
+
+        $this->postJson('/api/v1/user/users', [
+            'name' => 'Short Pass',
+            'email' => 'abcd@test.com',
+            'password' => 'abcd',
+            'password_confirmation' => 'abcd',
+        ])->assertStatus(422)->assertJsonValidationErrors(['password']);
+
+        $this->postJson('/api/v1/user/users', [
+            'name' => 'Short Pass',
+            'email' => 'abcde@test.com',
+            'password' => 'abcde',
+            'password_confirmation' => 'abcde',
+        ])->assertStatus(201);
+    }
+
     public function test_update_creates_change_request()
     {
         $admin = User::factory()->create();
         $this->actingAs($admin);
+        \Illuminate\Support\Facades\Gate::define('user.edit', fn () => true);
 
         $user = User::factory()->create(['email' => 'old@test.com', 'name' => 'Old Name']);
 

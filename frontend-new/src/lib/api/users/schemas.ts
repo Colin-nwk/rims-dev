@@ -5,6 +5,9 @@
 
 import { z } from "zod";
 
+/** Same minimum as the backend (StoreUserRequest / UpdateUserRequest). */
+export const MIN_PASSWORD_LENGTH = 5;
+
 // Schema for creating a new user
 export const createUserSchema = z
   .object({
@@ -21,10 +24,7 @@ export const createUserSchema = z
     password: z
       .string({ error: "Password is required" })
       .min(1, "Password is required")
-      .min(8, "Password must be at least 8 characters")
-      .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
-      .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-      .regex(/[0-9]/, "Password must contain at least one number"),
+      .min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`),
     password_confirmation: z
       .string({ error: "Please confirm your password" })
       .min(1, "Please confirm your password"),
@@ -52,20 +52,8 @@ export const updateUserSchema = z
       .string()
       .optional()
       .refine(
-        (val) => !val || val.length === 0 || val.length >= 8,
-        "Password must be at least 8 characters"
-      )
-      .refine(
-        (val) => !val || val.length === 0 || /[A-Z]/.test(val),
-        "Password must contain at least one uppercase letter"
-      )
-      .refine(
-        (val) => !val || val.length === 0 || /[a-z]/.test(val),
-        "Password must contain at least one lowercase letter"
-      )
-      .refine(
-        (val) => !val || val.length === 0 || /[0-9]/.test(val),
-        "Password must contain at least one number"
+        (val) => !val || val.length === 0 || val.length >= MIN_PASSWORD_LENGTH,
+        `Password must be at least ${MIN_PASSWORD_LENGTH} characters`
       ),
     password_confirmation: z.string().optional(),
   })

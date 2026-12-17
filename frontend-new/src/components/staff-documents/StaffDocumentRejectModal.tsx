@@ -1,5 +1,6 @@
 import { Formik, Form, Field, type FormikHelpers } from "formik";
 import { toFormikValidationSchema } from "zod-formik-adapter";
+import { toast } from "react-toastify";
 import { AlertTriangle, XCircle } from "lucide-react";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
@@ -7,6 +8,7 @@ import {
   type StaffDocument,
   rejectStaffDocumentSchema,
 } from "@/lib/api/staff-documents";
+import { applyServerFieldErrors, getErrorMessage } from "@/lib/api/errors";
 
 interface RejectFormValues {
   reason: string;
@@ -16,7 +18,8 @@ interface StaffDocumentRejectModalProps {
   isOpen: boolean;
   onClose: () => void;
   document: StaffDocument | null;
-  onConfirm: (reason: string) => void;
+  /** Resolves on success; rejects with the API error (the reason is kept). */
+  onConfirm: (reason: string) => Promise<void>;
   isLoading?: boolean;
 }
 
@@ -31,12 +34,18 @@ export function StaffDocumentRejectModal({
 
   const initialValues: RejectFormValues = { reason: "" };
 
-  function handleSubmit(
+  async function handleSubmit(
     values: RejectFormValues,
     helpers: FormikHelpers<RejectFormValues>,
   ) {
-    onConfirm(values.reason);
-    helpers.resetForm();
+    try {
+      await onConfirm(values.reason);
+      // Only clear the reason once the rejection went through
+      helpers.resetForm();
+    } catch (error) {
+      applyServerFieldErrors(error, helpers);
+      toast.error(getErrorMessage(error, "Failed to reject document"));
+    }
   }
 
   return (

@@ -2,335 +2,455 @@
 
 namespace App\Services;
 
+use App\Helpers\FilterHelper;
 use App\Models\Prison;
 use App\Models\Staff;
 use App\Models\StaffDetail;
+use App\Models\StaffDocument;
 use App\Models\StaffEducation;
 use App\Models\State;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use InvalidArgumentException;
 
+/**
+ * Workforce statistics. Every distribution item has the shape
+ * array{label: string, count: int, percentage: float|int}.
+ *
+ * Results are cached briefly per (statistic, filters); any staff save bumps the
+ * cache version so edits show up on the next request.
+ */
 class StatisticsService
 {
-    private const CACHE_TTL = 300; // 5 minutes
+    private const CACHE_TTL = 120;
+
+    private const CACHE_VERSION_KEY = 'statistics.version';
+
+    /** The page's tabs; each one loads as a single request. */
+    public const SECTIONS = ['overview', 'demographics', 'locations', 'ranks', 'eligibility', 'documents'];
+
+    /** Filters that narrow the set of staff (document-only filters excluded). */
+    public const STAFF_FILTER_KEYS = [
+        'state_of_origin', 'posting_category', 'posting_state_id', 'assigned_state', 'sex',
+        'present_rank', 'initial_rank', 'level', 'department', 'status', 'directorate_id',
+        'staff_status_id', 'work_distribution_id', 'training_institute_id', 'prison', 'lga',
+        'zone_id', 'zone', 'age_range', 'year_from', 'year_to', 'marital_status',
+    ];
+
+    /** Columns matched by plain equality on the staff table. */
+    private const EXACT_STAFF_COLUMNS = [
+        'posting_state_id', 'sex', 'present_rank', 'initial_rank', 'level', 'department',
+        'directorate_id', 'status', 'staff_status_id', 'work_distribution_id',
+        'training_institute_id', 'prison', 'lga', 'zone_id',
+    ];
+
+    /** Age bucket label => the age it stays below; anyone older falls into 60+. */
+    private const AGE_BUCKETS = [
+        'Under 18' => 18,
+        '18-24' => 25,
+        '25-34' => 35,
+        '35-44' => 45,
+        '45-54' => 55,
+        '55-59' => 60,
+    ];
+
+    private const POSTING_CATEGORY_LABELS = [
+        'headquarters' => 'National Headquarters',
+        'zone' => 'Zonal Command',
+        'state' => 'State Command',
+        'custodial_center' => 'Custodial Center',
+        'special_institute' => 'Special Institute',
+    ];
+
+    private const MONTHS = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
     /**
-     * Get all statistics with optional filters.
+     * Every staff statistic in one payload (documents excluded).
      *
-     * @param  array<string, mixed>  $filters  See StatisticsController::index for full list (includes directorate_id, staff_status_id, prison, zone_id, age_range, etc.)
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
      */
     public function getAll(array $filters = []): array
     {
-        $cacheKey = 'statistics.all.'.md5(json_encode($filters));
+        return $this->remember('all', $filters, function (array $filters): array {
+            $all = $this->buildSection('overview', $filters);
+            $total = $all['overview']['total_staff'];
+            foreach (['demographics', 'locations', 'ranks', 'eligibility'] as $section) {
+                $all += $this->buildSection($section, $filters, $total);
+            }
 
-        if (empty($filters)) {
-            return Cache::remember($cacheKey, self::CACHE_TTL, fn () => $this->buildAllStats($filters));
-        }
-
-        return $this->buildAllStats($filters);
+            return $all;
+        });
     }
 
-    private function buildAllStats(array $filters): array
+    /**
+     * The statistics one tab of the page shows.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function getSection(string $section, array $filters = []): array
     {
-        $staffQuery = $this->buildStaffQuery($filters);
-        $totalStaff = (clone $staffQuery)->count();
-        $totalDetails = $this->buildDetailsQuery($filters)->count();
-        $totalEducation = StaffEducation::count();
+        if (! in_array($section, self::SECTIONS, true)) {
+            throw new InvalidArgumentException("Unknown statistics section [{$section}].");
+        }
 
-        return [
-            'overview' => [
-                'total_staff' => $totalStaff,
-                'staff_with_details' => $totalDetails,
-                'education_records' => $totalEducation,
-                'filters_applied' => ! empty($filters),
-            ],
-            'gender' => $this->getGenderDistribution($filters, $totalStaff),
-            'marital_status' => $this->getMaritalStatusDistribution($filters, $totalDetails),
-            'state_of_origin' => $this->getStateOfOriginDistribution($filters, $totalStaff),
-            'assigned_state' => $this->getAssignedStateDistribution($filters, $totalStaff),
-            'zone' => $this->getZoneDistribution($filters, $totalStaff),
-            'present_rank' => $this->getPresentRankDistribution($filters, $totalStaff),
-            'initial_rank' => $this->getInitialRankDistribution($filters, $totalStaff),
-            'initial_command' => $this->getInitialCommandDistribution($filters, $totalStaff),
-            'present_command' => $this->getPresentCommandDistribution($filters, $totalStaff),
-            'level' => $this->getLevelDistribution($filters, $totalStaff),
-            'department' => $this->getDepartmentDistribution($filters, $totalStaff),
-            'education_type' => $this->getEducationTypeDistribution($totalEducation),
-            'staff_status' => $this->getStaffStatusDistribution($filters, $totalStaff),
-            'appointment_by_year' => $this->getAppointmentByYear($filters, $totalStaff),
-            'appointment_by_month' => $this->getAppointmentByMonth($filters, $totalStaff),
-            'age_groups' => $this->getAgeGroupsDistribution($filters, $totalStaff),
-            'prison' => $this->getPrisonDistribution($filters, $totalStaff),
-            'lga' => $this->getLgaDistribution($filters, $totalStaff),
-            'retirement_eligibility' => $this->getRetirementEligibilityDistribution($filters, $totalStaff),
-            'promotion_eligibility' => $this->getPromotionEligibilityDistribution($filters, $totalStaff),
-        ];
+        return $this->remember("section.{$section}", $filters, fn (array $filters): array => $this->buildSection($section, $filters));
     }
 
     public function getGenderStats(array $filters = []): array
     {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getGenderDistribution($filters, $total);
+        return $this->staffStat('gender', $filters, 'genderDistribution');
     }
 
     public function getMaritalStatusStats(array $filters = []): array
     {
-        $query = $this->buildDetailsQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getMaritalStatusDistribution($filters, $total);
+        return $this->remember('marital-status', $filters, fn (array $filters): array => $this->maritalStatusDistribution($filters));
     }
 
     public function getStateOfOriginStats(array $filters = []): array
     {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getStateOfOriginDistribution($filters, $total);
+        return $this->staffStat('state-of-origin', $filters, 'stateOfOriginDistribution');
     }
 
-    public function getAssignedStateStats(array $filters = []): array
+    public function getPostingStateStats(array $filters = []): array
     {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
+        return $this->staffStat('posting-state', $filters, 'postingStateDistribution');
+    }
 
-        return $this->getAssignedStateDistribution($filters, $total);
+    public function getPostingCategoryStats(array $filters = []): array
+    {
+        return $this->staffStat('posting-category', $filters, 'postingCategoryDistribution');
     }
 
     public function getZoneStats(array $filters = []): array
     {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getZoneDistribution($filters, $total);
+        return $this->staffStat('zone', $filters, 'zoneDistribution');
     }
 
     public function getLevelStats(array $filters = []): array
     {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getLevelDistribution($filters, $total);
+        return $this->staffStat('level', $filters, 'levelDistribution');
     }
 
     public function getDepartmentStats(array $filters = []): array
     {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getDepartmentDistribution($filters, $total);
+        return $this->staffStat('department', $filters, 'departmentDistribution');
     }
 
     public function getStaffStatusStats(array $filters = []): array
     {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getStaffStatusDistribution($filters, $total);
+        return $this->staffStat('staff-status', $filters, 'staffStatusDistribution');
     }
 
     public function getRankStats(array $filters = []): array
     {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getPresentRankDistribution($filters, $total);
+        return $this->staffStat('rank', $filters, 'presentRankDistribution');
     }
 
     public function getInitialRankStats(array $filters = []): array
     {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getInitialRankDistribution($filters, $total);
+        return $this->staffStat('initial-rank', $filters, 'initialRankDistribution');
     }
 
-    public function getInitialCommandStats(array $filters = []): array
+    public function getAgeGroupsStats(array $filters = []): array
     {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getInitialCommandDistribution($filters, $total);
+        return $this->staffStat('age-groups', $filters, 'ageGroupsDistribution');
     }
 
-    public function getPresentCommandStats(array $filters = []): array
+    public function getPrisonStats(array $filters = []): array
     {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
+        return $this->staffStat('prison', $filters, 'prisonDistribution');
+    }
 
-        return $this->getPresentCommandDistribution($filters, $total);
+    public function getLgaStats(array $filters = []): array
+    {
+        return $this->staffStat('lga', $filters, 'lgaDistribution');
+    }
+
+    public function getRetirementEligibilityStats(array $filters = []): array
+    {
+        return $this->staffStat('retirement-eligibility', $filters, 'retirementEligibilityDistribution');
+    }
+
+    public function getPromotionEligibilityStats(array $filters = []): array
+    {
+        return $this->staffStat('promotion-eligibility', $filters, 'promotionEligibilityDistribution');
     }
 
     public function getEducationTypeStats(array $filters = []): array
     {
-        $total = StaffEducation::count();
-
-        return $this->getEducationTypeDistribution($total);
+        return $this->remember('education-type', $filters, fn (array $filters): array => $this->educationTypeDistribution($filters));
     }
 
-    public function getAppointmentTrends(array $filters = []): array
+    public function getDocumentVerificationStats(array $filters = []): array
     {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-        $appointmentQuery = (clone $query)->whereNotNull('date_of_first_appointment');
+        return $this->remember('documents-verification', $filters, function (array $filters): array {
+            $documents = $this->documentsQuery($filters);
 
-        return [
-            'by_year' => $this->getAppointmentByYear($filters, $total),
-            'by_month' => $this->getAppointmentByMonth($filters, $total),
-            'by_state_origin_year' => $this->getAppointmentByStateOriginYear($filters),
-            'summary' => [
-                'with_date' => (clone $appointmentQuery)->count(),
-                'without_date' => (clone $query)->whereNull('date_of_first_appointment')->count(),
-                'earliest' => (clone $appointmentQuery)->min('date_of_first_appointment'),
-                'latest' => (clone $appointmentQuery)->max('date_of_first_appointment'),
-            ],
-        ];
+            return $this->documentVerificationDistribution($documents, (clone $documents)->count());
+        });
+    }
+
+    public function getDocumentExpiryStats(array $filters = []): array
+    {
+        return $this->remember('documents-expiry', $filters, function (array $filters): array {
+            $documents = $this->documentsQuery($filters);
+
+            return $this->documentExpiryDistribution($documents, (clone $documents)->count());
+        });
     }
 
     /**
-     * Build base staff query with filters applied.
+     * @return array{by_year: array, by_month: array, by_state_origin_year: array, summary: array}
+     */
+    public function getAppointmentTrends(array $filters = []): array
+    {
+        return $this->remember('appointment-trends', $filters, function (array $filters): array {
+            $staff = $this->staffQuery($filters);
+            ['total' => $total, 'summary' => $summary] = $this->staffTotals($staff);
+            $appointments = $this->appointmentsByYearAndMonth($staff, $total);
+
+            return [
+                'by_year' => $appointments['by_year'],
+                'by_month' => $appointments['by_month'],
+                'by_state_origin_year' => $this->appointmentByStateOriginYear($staff),
+                'summary' => $summary,
+            ];
+        });
+    }
+
+    /**
+     * Drop every cached statistic (bumps the version that is part of each key).
+     */
+    public static function flushCache(): void
+    {
+        Cache::forever(self::CACHE_VERSION_KEY, (string) hrtime(true));
+    }
+
+    // ========================================================================
+    // SECTIONS
+    // ========================================================================
+
+    /**
+     * @param  array<string, mixed>  $filters  Already normalised.
+     * @param  int|null  $total  The filtered staff count, when already known.
+     * @return array<string, mixed>
+     */
+    private function buildSection(string $section, array $filters, ?int $total = null): array
+    {
+        if ($section === 'documents') {
+            $documents = $this->documentsQuery($filters);
+            $documentTotal = (clone $documents)->count();
+
+            return [
+                'document_verification' => $this->documentVerificationDistribution($documents, $documentTotal),
+                'document_expiry' => $this->documentExpiryDistribution($documents, $documentTotal),
+            ];
+        }
+
+        $staff = $this->staffQuery($filters);
+
+        if ($section === 'overview') {
+            return $this->overviewSection($staff, $filters);
+        }
+
+        $total ??= (clone $staff)->count();
+
+        return match ($section) {
+            'demographics' => [
+                'age_groups' => $this->ageGroupsDistribution($staff, $total),
+                'education_type' => $this->educationTypeDistribution($filters),
+                'level' => $this->levelDistribution($staff, $total),
+            ],
+            'locations' => [
+                'state_of_origin' => $this->stateOfOriginDistribution($staff, $total),
+                'posting_category' => $this->postingCategoryDistribution($staff, $total),
+                'posting_state' => $this->postingStateDistribution($staff, $total),
+                'zone' => $this->zoneDistribution($staff, $total),
+                'prison' => $this->prisonDistribution($staff, $total),
+                'lga' => $this->lgaDistribution($staff, $total),
+            ],
+            'ranks' => [
+                'present_rank' => $this->presentRankDistribution($staff, $total),
+                'initial_rank' => $this->initialRankDistribution($staff, $total),
+            ],
+            'eligibility' => [
+                'retirement_eligibility' => $this->retirementEligibilityDistribution($staff, $total),
+                'promotion_eligibility' => $this->promotionEligibilityDistribution($staff, $total),
+            ],
+        };
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    private function overviewSection(Builder $staff, array $filters): array
+    {
+        ['total' => $total, 'summary' => $summary] = $this->staffTotals($staff);
+        $detailsTotal = $this->detailsQuery($filters)->count();
+        $appointments = $this->appointmentsByYearAndMonth($staff, $total);
+
+        return [
+            'overview' => [
+                'total_staff' => $total,
+                'staff_with_details' => $detailsTotal,
+                'education_records' => $this->educationQuery($filters)->count(),
+                'filters_applied' => $this->hasStaffFilters($filters),
+            ],
+            'gender' => $this->genderDistribution($staff, $total),
+            'marital_status' => $this->maritalStatusDistribution($filters, $detailsTotal),
+            'department' => $this->departmentDistribution($staff, $total),
+            'staff_status' => $this->staffStatusDistribution($staff, $total),
+            'appointment_by_year' => $appointments['by_year'],
+            'appointment_by_month' => $appointments['by_month'],
+            'appointment_summary' => $summary,
+        ];
+    }
+
+    // ========================================================================
+    // CACHING AND FILTERS
+    // ========================================================================
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @param  callable(array<string, mixed>): array  $build
+     */
+    private function remember(string $name, array $filters, callable $build): array
+    {
+        $filters = $this->normalizeFilters($filters);
+        ksort($filters);
+
+        $key = sprintf(
+            'statistics.%s.%s.%s',
+            Cache::get(self::CACHE_VERSION_KEY, '1'),
+            $name,
+            md5((string) json_encode($filters)),
+        );
+
+        return Cache::remember($key, self::CACHE_TTL, fn (): array => $build($filters));
+    }
+
+    /**
+     * A cached staff distribution: the filtered staff query and its total, passed to $method.
      *
      * @param  array<string, mixed>  $filters
      */
-    private function buildStaffQuery(array $filters): \Illuminate\Database\Eloquent\Builder
+    private function staffStat(string $name, array $filters, string $method): array
     {
-        $query = Staff::query();
+        return $this->remember($name, $filters, function (array $filters) use ($method): array {
+            $staff = $this->staffQuery($filters);
 
-        if (isset($filters['state_of_origin'])) {
-            // Normalize state_of_origin filter to match stored format (uppercase)
-            $stateOrigin = strtoupper($filters['state_of_origin']);
-            // Handle F.C.T. / FCT normalization
-            if ($stateOrigin === 'F.C.T.' || $stateOrigin === 'FCT') {
-                $query->where(function ($q) {
-                    $q->whereRaw('UPPER(state_of_origin) = ?', ['FCT'])
-                        ->orWhereRaw('UPPER(REPLACE(state_of_origin, ".", "")) = ?', ['FCT']);
-                });
-            } else {
-                $query->whereRaw('UPPER(state_of_origin) = ?', [$stateOrigin]);
-            }
+            return $this->{$method}($staff, (clone $staff)->count());
+        });
+    }
+
+    /**
+     * Drop empty values, map legacy keys and resolve name lookups to ids once.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    private function normalizeFilters(array $filters): array
+    {
+        $filters = array_filter($filters, fn ($value): bool => $value !== null && $value !== '');
+
+        if (isset($filters['assigned_state']) && ! isset($filters['posting_state_id'])) {
+            $filters['posting_state_id'] = $filters['assigned_state'];
         }
+        unset($filters['assigned_state']);
 
-        if (isset($filters['assigned_state'])) {
-            $value = $filters['assigned_state'];
-            if ($value === '' || $value === null) {
-                // Skip empty
-            } elseif (is_numeric($value)) {
-                $query->where('staff.assigned_state', (int) $value);
-            } else {
-                $stateId = State::query()->where('state', (string) $value)->value('id');
-                if ($stateId) {
-                    $query->where('staff.assigned_state', $stateId);
-                } else {
-                    $query->whereRaw('1 = 0');
-                }
-            }
-        }
-
-        if (isset($filters['sex'])) {
-            $query->where('staff.sex', $filters['sex']);
-        }
-
-        if (isset($filters['present_rank'])) {
-            $query->where('staff.present_rank', $filters['present_rank']);
-        }
-
-        if (isset($filters['initial_rank'])) {
-            $query->where('staff.initial_rank', $filters['initial_rank']);
-        }
-
-        if (isset($filters['present_command'])) {
-            $query->where('staff.present_command', $filters['present_command']);
-        }
-
-        if (isset($filters['initial_command'])) {
-            $query->where('staff.initial_command', $filters['initial_command']);
-        }
-
-        if (isset($filters['level'])) {
-            $query->where('staff.level', $filters['level']);
-        }
-
-        if (isset($filters['department'])) {
-            $query->where('staff.department', $filters['department']);
-        }
-
-        if (isset($filters['directorate_id'])) {
-            $query->where('staff.directorate_id', $filters['directorate_id']);
-        }
-
-        if (isset($filters['status'])) {
-            $query->where('staff.status', $filters['status']);
-        }
-
-        if (isset($filters['staff_status_id'])) {
-            $query->where('staff.staff_status_id', $filters['staff_status_id']);
-        }
-
-        if (isset($filters['work_distribution_id'])) {
-            $query->where('staff.work_distribution_id', $filters['work_distribution_id']);
-        }
-
-        if (isset($filters['training_institute_id'])) {
-            $query->where('staff.training_institute_id', $filters['training_institute_id']);
+        if (isset($filters['posting_state_id'])) {
+            $filters['posting_state_id'] = is_numeric($filters['posting_state_id'])
+                ? (int) $filters['posting_state_id']
+                : (int) State::query()->where('state', (string) $filters['posting_state_id'])->value('id');
         }
 
         if (isset($filters['prison'])) {
-            $value = $filters['prison'];
-            if ($value === '' || $value === null) {
-                // Skip empty
-            } elseif (is_numeric($value)) {
-                $query->where('staff.prison', (int) $value);
-            } else {
-                $prisonId = Prison::query()->where('prison_name', (string) $value)->value('id');
-                if ($prisonId) {
-                    $query->where('staff.prison', $prisonId);
-                } else {
-                    $query->whereRaw('1 = 0');
-                }
-            }
+            $filters['prison'] = is_numeric($filters['prison'])
+                ? (int) $filters['prison']
+                : (int) Prison::query()->where('prison_name', (string) $filters['prison'])->value('id');
         }
 
-        if (isset($filters['lga'])) {
-            $query->whereRaw('UPPER(lga) = ?', [strtoupper($filters['lga'])]);
-        }
+        return $filters;
+    }
 
-        if (isset($filters['zone_id'])) {
-            // Filter by zone via states table
-            $query->whereHas('assignedState', function ($q) use ($filters) {
-                $q->where('zone_id', $filters['zone_id']);
-            });
-        }
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    private function hasStaffFilters(array $filters): bool
+    {
+        return array_intersect_key($filters, array_flip(self::STAFF_FILTER_KEYS)) !== [];
+    }
 
-        if (isset($filters['zone'])) {
-            // Filter by zone letter (e.g., "A", "B", "C") via states table
-            $query->whereHas('assignedState', function ($q) use ($filters) {
-                $q->where('zone', $filters['zone']);
-            });
-        }
-
-        if (isset($filters['age_range'])) {
-            // Apply age range filter using FilterHelper
-            \App\Helpers\FilterHelper::applyAgeRangeFilter($query, $filters['age_range']);
-        }
-
-        if (isset($filters['year_from'])) {
-            $query->whereYear('staff.date_of_first_appointment', '>=', $filters['year_from']);
-        }
-
-        if (isset($filters['year_to'])) {
-            $query->whereYear('staff.date_of_first_appointment', '<=', $filters['year_to']);
-        }
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    private function staffQuery(array $filters): Builder
+    {
+        $query = Staff::query();
+        $this->applyStaffFilters($query, $filters);
 
         return $query;
     }
 
     /**
-     * Build staff details query with filters applied.
+     * The one place staff filters are applied; also used inside whereHas('staff')
+     * so details, education and document statistics honour the same filters.
      *
+     * @param  array<string, mixed>  $filters  Already normalised.
+     */
+    private function applyStaffFilters(Builder $query, array $filters): void
+    {
+        if (isset($filters['state_of_origin'])) {
+            $state = trim((string) $filters['state_of_origin']);
+            if (strtoupper(str_replace('.', '', $state)) === 'FCT') {
+                $query->whereIn('staff.state_of_origin', ['FCT', 'F.C.T.', 'F.C.T']);
+            } else {
+                $query->where('staff.state_of_origin', $state);
+            }
+        }
+
+        if (isset($filters['posting_category'])) {
+            $filters['posting_category'] === 'none'
+                ? $query->whereNull('staff.posting_category')
+                : $query->where('staff.posting_category', $filters['posting_category']);
+        }
+
+        foreach (self::EXACT_STAFF_COLUMNS as $column) {
+            if (isset($filters[$column])) {
+                $query->where("staff.{$column}", $filters[$column]);
+            }
+        }
+
+        if (isset($filters['zone'])) {
+            $query->whereHas('zone', fn (Builder $zone) => $zone->where('zone', $filters['zone']));
+        }
+
+        if (isset($filters['age_range'])) {
+            FilterHelper::applyAgeRangeFilter($query, $filters['age_range']);
+        }
+
+        if (isset($filters['year_from'])) {
+            $query->where('staff.date_of_first_appointment', '>=', ((int) $filters['year_from']).'-01-01');
+        }
+
+        if (isset($filters['year_to'])) {
+            $query->where('staff.date_of_first_appointment', '<', ((int) $filters['year_to'] + 1).'-01-01');
+        }
+
+        if (isset($filters['marital_status'])) {
+            $query->whereHas('details', fn (Builder $details) => $details->where('marital_status', $filters['marital_status']));
+        }
+    }
+
+    /**
      * @param  array<string, mixed>  $filters
      */
-    private function buildDetailsQuery(array $filters): \Illuminate\Database\Eloquent\Builder
+    private function detailsQuery(array $filters): Builder
     {
         $query = StaffDetail::query();
 
@@ -338,692 +458,34 @@ class StatisticsService
             $query->where('marital_status', $filters['marital_status']);
         }
 
-        // Join staff for staff-level filters
-        if ($this->hasStaffFilters($filters)) {
-            $query->whereHas('staff', function ($q) use ($filters) {
-                if (isset($filters['state_of_origin'])) {
-                    $stateOrigin = strtoupper($filters['state_of_origin']);
-                    if ($stateOrigin === 'F.C.T.' || $stateOrigin === 'FCT') {
-                        $q->where(function ($subQ) {
-                            $subQ->whereRaw('UPPER(state_of_origin) = ?', ['FCT'])
-                                ->orWhereRaw('UPPER(REPLACE(state_of_origin, ".", "")) = ?', ['FCT']);
-                        });
-                    } else {
-                        $q->whereRaw('UPPER(state_of_origin) = ?', [$stateOrigin]);
-                    }
-                }
-                if (isset($filters['assigned_state'])) {
-                    $q->where('assigned_state', $filters['assigned_state']);
-                }
-                if (isset($filters['sex'])) {
-                    $q->where('sex', $filters['sex']);
-                }
-                if (isset($filters['status'])) {
-                    $q->where('status', $filters['status']);
-                }
-                if (isset($filters['directorate_id'])) {
-                    $q->where('directorate_id', $filters['directorate_id']);
-                }
-                if (isset($filters['staff_status_id'])) {
-                    $q->where('staff_status_id', $filters['staff_status_id']);
-                }
-                if (isset($filters['work_distribution_id'])) {
-                    $q->where('work_distribution_id', $filters['work_distribution_id']);
-                }
-                if (isset($filters['training_institute_id'])) {
-                    $q->where('training_institute_id', $filters['training_institute_id']);
-                }
-                if (isset($filters['zone_id'])) {
-                    $q->whereHas('assignedState', function ($zoneQ) use ($filters) {
-                        $zoneQ->where('zone_id', $filters['zone_id']);
-                    });
-                }
-                if (isset($filters['zone'])) {
-                    $q->whereHas('assignedState', function ($zoneQ) use ($filters) {
-                        $zoneQ->where('zone', $filters['zone']);
-                    });
-                }
-                if (isset($filters['present_command'])) {
-                    $q->where('present_command', $filters['present_command']);
-                }
-                if (isset($filters['initial_command'])) {
-                    $q->where('initial_command', $filters['initial_command']);
-                }
-                if (isset($filters['present_rank'])) {
-                    $q->where('present_rank', $filters['present_rank']);
-                }
-                if (isset($filters['initial_rank'])) {
-                    $q->where('initial_rank', $filters['initial_rank']);
-                }
-                if (isset($filters['prison'])) {
-                    $q->where('prison', $filters['prison']);
-                }
-                if (isset($filters['lga'])) {
-                    $q->whereRaw('UPPER(lga) = ?', [strtoupper($filters['lga'])]);
-                }
-            });
+        $staffFilters = Arr::except($filters, ['marital_status']);
+        if ($this->hasStaffFilters($staffFilters)) {
+            $query->whereHas('staff', fn (Builder $staff) => $this->applyStaffFilters($staff, $staffFilters));
         }
 
         return $query;
     }
 
-    private function hasStaffFilters(array $filters): bool
-    {
-        return isset($filters['state_of_origin'])
-            || isset($filters['assigned_state'])
-            || isset($filters['sex'])
-            || isset($filters['status'])
-            || isset($filters['directorate_id'])
-            || isset($filters['staff_status_id'])
-            || isset($filters['work_distribution_id'])
-            || isset($filters['training_institute_id'])
-            || isset($filters['zone_id'])
-            || isset($filters['zone'])
-            || isset($filters['present_command'])
-            || isset($filters['initial_command'])
-            || isset($filters['present_rank'])
-            || isset($filters['initial_rank'])
-            || isset($filters['prison'])
-            || isset($filters['lga']);
-    }
-
-    private function getGenderDistribution(array $filters, int $total): array
-    {
-        return $this->buildStaffQuery($filters)
-            ->selectRaw('sex as label, COUNT(*) as count')
-            ->groupBy('sex')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ?? 'Not Specified',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getMaritalStatusDistribution(array $filters, int $total): array
-    {
-        return $this->buildDetailsQuery($filters)
-            ->selectRaw('marital_status as label, COUNT(*) as count')
-            ->groupBy('marital_status')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ?? 'Not Specified',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getStateOfOriginDistribution(array $filters, int $total): array
-    {
-        // Normalize state_of_origin: lowercase, treat F.C.T. and FCT as same
-        return $this->buildStaffQuery($filters)
-            ->selectRaw('LOWER(REPLACE(state_of_origin, ".", "")) as normalized, state_of_origin as original, COUNT(*) as count')
-            ->groupBy('normalized', 'original')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $this->normalizeStateLabel($item->original),
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->groupBy('label')
-            ->map(fn ($group) => [
-                'label' => $group->first()['label'],
-                'count' => $group->sum('count'),
-                'percentage' => $total > 0 ? round(($group->sum('count') / $total) * 100, 2) : 0,
-            ])
-            ->values()
-            ->toArray();
-    }
-
     /**
-     * Normalize state label for consistent display.
-     * - Convert to title case
-     * - Treat F.C.T. and FCT as "F.C.T."
+     * @param  array<string, mixed>  $filters
      */
-    private function normalizeStateLabel(?string $label): string
+    private function educationQuery(array $filters): Builder
     {
-        if (empty($label)) {
-            return 'Not Specified';
+        $query = StaffEducation::query();
+
+        if ($this->hasStaffFilters($filters)) {
+            $query->whereHas('staff', fn (Builder $staff) => $this->applyStaffFilters($staff, $filters));
         }
 
-        $normalized = strtoupper(trim($label));
-
-        // Treat FCT and F.C.T. as the same
-        if ($normalized === 'FCT' || $normalized === 'F.C.T.') {
-            return 'F.C.T.';
-        }
-
-        // Convert to title case (e.g., "ABIA" → "Abia", "CROSS RIVER" → "Cross River")
-        return ucwords(strtolower($normalized));
-    }
-
-    private function getAssignedStateDistribution(array $filters, int $total): array
-    {
-        return $this->buildStaffQuery($filters)
-            ->leftJoin('states', 'staff.assigned_state', '=', 'states.id')
-            ->selectRaw('states.state as label, COUNT(*) as count')
-            ->groupBy('states.state')
-            ->orderByDesc('count')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ?? 'Unassigned',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getZoneDistribution(array $filters, int $total): array
-    {
-        // Get zone from states table via assigned_state
-        // Zone is stored as a single letter in states.zone column
-        return $this->buildStaffQuery($filters)
-            ->leftJoin('states', 'staff.assigned_state', '=', 'states.id')
-            ->selectRaw('states.zone as label, COUNT(*) as count')
-            ->whereNotNull('states.zone')
-            ->groupBy('states.zone')
-            ->orderBy('states.zone')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ? 'Zone '.$item->label : 'Unassigned',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getPresentRankDistribution(array $filters, int $total): array
-    {
-        return $this->buildStaffQuery($filters)
-            ->leftJoin('rankings', 'staff.present_rank', '=', 'rankings.title')
-            ->selectRaw('COALESCE(rankings.title, staff.present_rank) as label, COUNT(*) as count')
-            ->groupBy('label')
-            ->orderByDesc('count')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ?? 'Not Specified',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getInitialCommandDistribution(array $filters, int $total): array
-    {
-        return $this->buildStaffQuery($filters)
-            ->leftJoin('states as initial_states', 'staff.initial_command', '=', 'initial_states.id')
-            ->selectRaw('COALESCE(initial_states.state, "Unassigned") as label, COUNT(*) as count')
-            ->groupBy('label')
-            ->orderByDesc('count')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ?? 'Not Specified',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getPresentCommandDistribution(array $filters, int $total): array
-    {
-        return $this->buildStaffQuery($filters)
-            ->leftJoin('states as present_states', 'staff.present_command', '=', 'present_states.id')
-            ->selectRaw('COALESCE(present_states.state, "Unassigned") as label, COUNT(*) as count')
-            ->groupBy('label')
-            ->orderByDesc('count')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ?? 'Not Specified',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getInitialRankDistribution(array $filters, int $total): array
-    {
-        return $this->buildStaffQuery($filters)
-            ->leftJoin('rankings as initial_rankings', 'staff.initial_rank', '=', 'initial_rankings.title')
-            ->selectRaw('COALESCE(initial_rankings.title, staff.initial_rank) as label, COUNT(*) as count')
-            ->groupBy('label')
-            ->orderByDesc('count')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ?? 'Not Specified',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getLevelDistribution(array $filters, int $total): array
-    {
-        $driver = config('database.default');
-        $connection = config("database.connections.{$driver}.driver");
-        $concat = $connection === 'sqlite' ? "'GL-' || staff.level" : "CONCAT('GL-', staff.level)";
-
-        return $this->buildStaffQuery($filters)
-            ->leftJoin('levels', 'staff.level', '=', 'levels.level_number')
-            ->selectRaw("COALESCE(levels.level, {$concat}) as label, COUNT(*) as count")
-            ->groupBy('label', 'staff.level')
-            ->orderBy('staff.level')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ?? 'Not Specified',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getDepartmentDistribution(array $filters, int $total): array
-    {
-        return $this->buildStaffQuery($filters)
-            ->selectRaw('department as label, COUNT(*) as count')
-            ->groupBy('department')
-            ->orderByDesc('count')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ?? 'Not Specified',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getEducationTypeDistribution(int $total): array
-    {
-        return StaffEducation::query()
-            ->selectRaw('type as label, COUNT(*) as count')
-            ->groupBy('type')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ?? 'Not Specified',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getStaffStatusDistribution(array $filters, int $total): array
-    {
-        return $this->buildStaffQuery($filters)
-            ->selectRaw('status as label, COUNT(*) as count')
-            ->groupBy('status')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label,
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getAppointmentByYear(array $filters, int $total): array
-    {
-        $yearExpr = $this->getYearExpression('date_of_first_appointment');
-
-        return $this->buildStaffQuery($filters)
-            ->selectRaw("{$yearExpr} as label, COUNT(*) as count")
-            ->whereNotNull('date_of_first_appointment')
-            ->groupBy('label')
-            ->orderBy('label')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label,
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getAppointmentByMonth(array $filters, int $total): array
-    {
-        $months = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        $monthExpr = $this->getMonthExpression('date_of_first_appointment');
-
-        return $this->buildStaffQuery($filters)
-            ->selectRaw("{$monthExpr} as month_num, COUNT(*) as count")
-            ->whereNotNull('date_of_first_appointment')
-            ->groupBy('month_num')
-            ->orderBy('month_num')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $months[$item->month_num] ?? $item->month_num,
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getAppointmentByStateOriginYear(array $filters = []): array
-    {
-        $yearExpr = $this->getYearExpression('date_of_first_appointment');
-
-        return $this->buildStaffQuery($filters)
-            ->selectRaw("state_of_origin, {$yearExpr} as year, COUNT(*) as count")
-            ->whereNotNull('date_of_first_appointment')
-            ->whereNotNull('state_of_origin')
-            ->groupBy('state_of_origin', 'year')
-            ->orderBy('state_of_origin')
-            ->orderBy('year')
-            ->orderBy('year')
-            ->get()
-            ->map(fn ($item) => [
-                'state' => $this->normalizeStateLabel($item->state_of_origin),
-                'year' => $item->year,
-                'count' => $item->count,
-            ])
-            ->toArray();
-    }
-
-    // ========================================================================
-    // NEW STATISTICS METHODS
-    // ========================================================================
-
-    /**
-     * Get age groups distribution.
-     * Age groups: 18-24, 25-34, 35-44, 45-54, 55-59, 60+
-     */
-    public function getAgeGroupsStats(array $filters = []): array
-    {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getAgeGroupsDistribution($filters, $total);
+        return $query;
     }
 
     /**
-     * Get prison distribution.
+     * @param  array<string, mixed>  $filters
      */
-    public function getPrisonStats(array $filters = []): array
+    private function documentsQuery(array $filters): Builder
     {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getPrisonDistribution($filters, $total);
-    }
-
-    /**
-     * Get LGA distribution.
-     */
-    public function getLgaStats(array $filters = []): array
-    {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getLgaDistribution($filters, $total);
-    }
-
-    /**
-     * Get document verification status distribution.
-     */
-    public function getDocumentVerificationStats(array $filters = []): array
-    {
-        $total = $this->buildDocumentsQuery($filters)->count();
-
-        return $this->getDocumentVerificationDistribution($filters, $total);
-    }
-
-    /**
-     * Get document expiry status distribution.
-     */
-    public function getDocumentExpiryStats(array $filters = []): array
-    {
-        $total = $this->buildDocumentsQuery($filters)->count();
-
-        return $this->getDocumentExpiryDistribution($filters, $total);
-    }
-
-    /**
-     * Get retirement eligibility statistics.
-     */
-    public function getRetirementEligibilityStats(array $filters = []): array
-    {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getRetirementEligibilityDistribution($filters, $total);
-    }
-
-    /**
-     * Get promotion eligibility statistics.
-     */
-    public function getPromotionEligibilityStats(array $filters = []): array
-    {
-        $query = $this->buildStaffQuery($filters);
-        $total = (clone $query)->count();
-
-        return $this->getPromotionEligibilityDistribution($filters, $total);
-    }
-
-    // ========================================================================
-    // DISTRIBUTION METHODS
-    // ========================================================================
-
-    private function getAgeGroupsDistribution(array $filters, int $total): array
-    {
-        $driver = config('database.default');
-        $connection = config("database.connections.{$driver}.driver");
-
-        // Calculate age using database-specific syntax
-        if ($connection === 'sqlite') {
-            $ageCalc = "CAST((julianday('now') - julianday(staff.dob)) / 365.25 AS INTEGER)";
-        } else {
-            $ageCalc = 'TIMESTAMPDIFF(YEAR, staff.dob, CURDATE())';
-        }
-
-        return $this->buildStaffQuery($filters)
-            ->selectRaw("{$ageCalc} as age")
-            ->whereNotNull('dob')
-            ->get()
-            ->groupBy(function ($item) {
-                $age = $item->age;
-                if ($age < 18) {
-                    return 'Under 18';
-                } elseif ($age < 25) {
-                    return '18-24';
-                } elseif ($age < 35) {
-                    return '25-34';
-                } elseif ($age < 45) {
-                    return '35-44';
-                } elseif ($age < 55) {
-                    return '45-54';
-                } elseif ($age < 60) {
-                    return '55-59';
-                } else {
-                    return '60+';
-                }
-            })
-            ->map(function ($group, $label) use ($total) {
-                return [
-                    'label' => $label,
-                    'count' => $group->count(),
-                    'percentage' => $total > 0 ? round(($group->count() / $total) * 100, 2) : 0,
-                ];
-            })
-            ->values()
-            ->sortBy('label')
-            ->toArray();
-    }
-
-    private function getPrisonDistribution(array $filters, int $total): array
-    {
-        return $this->buildStaffQuery($filters)
-            ->leftJoin('prisons', 'staff.prison', '=', 'prisons.id')
-            ->selectRaw('prisons.prison_name as label, COUNT(*) as count')
-            ->groupBy('prisons.prison_name')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => $item->label ?? 'Unassigned',
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getLgaDistribution(array $filters, int $total): array
-    {
-        // LGA is stored as string in staff table
-        return $this->buildStaffQuery($filters)
-            ->selectRaw('lga as label, COUNT(*) as count')
-            ->whereNotNull('lga')
-            ->where('lga', '!=', '')
-            ->groupBy('lga')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => ucwords(strtolower($item->label)),
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getDocumentVerificationDistribution(array $filters, int $total): array
-    {
-        return $this->buildDocumentsQuery($filters)
-            ->selectRaw('verification_status as label, COUNT(*) as count')
-            ->groupBy('verification_status')
-            ->orderByDesc('count')
-            ->get()
-            ->map(fn ($item) => [
-                'label' => ucfirst($item->label ?? 'unknown'),
-                'count' => $item->count,
-                'percentage' => $total > 0 ? round(($item->count / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getDocumentExpiryDistribution(array $filters, int $total): array
-    {
-        $driver = config('database.default');
-        $connection = config("database.connections.{$driver}.driver");
-
-        // Calculate expiry status
-        if ($connection === 'sqlite') {
-            $expiredCondition = "expires_at IS NOT NULL AND expires_at < date('now')";
-            $expiringSoonCondition = "expires_at IS NOT NULL AND expires_at >= date('now') AND expires_at <= date('now', '+30 days')";
-        } else {
-            $expiredCondition = 'expires_at IS NOT NULL AND expires_at < CURDATE()';
-            $expiringSoonCondition = 'expires_at IS NOT NULL AND expires_at >= CURDATE() AND expires_at <= DATE_ADD(CURDATE(), INTERVAL 30 DAY)';
-        }
-
-        $query = $this->buildDocumentsQuery($filters);
-
-        $expired = (clone $query)->whereRaw($expiredCondition)->count();
-        $expiringSoon = (clone $query)->whereRaw($expiringSoonCondition)->count();
-        $valid = (clone $query)
-            ->whereRaw("expires_at IS NOT NULL AND NOT ({$expiredCondition}) AND NOT ({$expiringSoonCondition})")
-            ->count();
-        $noExpiry = (clone $query)->whereNull('expires_at')->count();
-
-        return collect([
-            ['label' => 'Expired', 'count' => $expired],
-            ['label' => 'Expiring Soon (30 days)', 'count' => $expiringSoon],
-            ['label' => 'Valid', 'count' => $valid],
-            ['label' => 'No Expiry Date', 'count' => $noExpiry],
-        ])
-            ->filter(fn ($item) => $item['count'] > 0)
-            ->map(fn ($item) => [
-                'label' => $item['label'],
-                'count' => $item['count'],
-                'percentage' => $total > 0 ? round(($item['count'] / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getRetirementEligibilityDistribution(array $filters, int $total): array
-    {
-        $driver = config('database.default');
-        $connection = config("database.connections.{$driver}.driver");
-
-        // Calculate retirement age (60 years) eligibility
-        if ($connection === 'sqlite') {
-            $eligibleCondition = "(julianday('now') - julianday(dob)) / 365.25 >= 57";
-            $dueIn1Year = "(julianday('now') - julianday(dob)) / 365.25 >= 59";
-        } else {
-            $eligibleCondition = 'TIMESTAMPDIFF(YEAR, dob, CURDATE()) >= 57';
-            $dueIn1Year = 'TIMESTAMPDIFF(YEAR, dob, CURDATE()) >= 59';
-        }
-
-        $query = $this->buildStaffQuery($filters);
-
-        $eligibleNow = (clone $query)->whereRaw($eligibleCondition)->count();
-        $dueIn1Year = (clone $query)->whereRaw($dueIn1Year)->count();
-        $notEligible = $total - $eligibleNow;
-
-        return collect([
-            ['label' => 'Eligible (57+ years)', 'count' => $eligibleNow],
-            ['label' => 'Due in 1 Year (59+ years)', 'count' => $dueIn1Year],
-            ['label' => 'Not Yet Eligible', 'count' => $notEligible],
-        ])
-            ->map(fn ($item) => [
-                'label' => $item['label'],
-                'count' => $item['count'],
-                'percentage' => $total > 0 ? round(($item['count'] / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    private function getPromotionEligibilityDistribution(array $filters, int $total): array
-    {
-        // Promotion eligibility based on years in current rank (minimum 3 years)
-        $driver = config('database.default');
-        $connection = config("database.connections.{$driver}.driver");
-
-        if ($connection === 'sqlite') {
-            $yearsInRank = "CAST((julianday('now') - julianday(present_appointment_date)) / 365.25 AS INTEGER)";
-        } else {
-            $yearsInRank = 'TIMESTAMPDIFF(YEAR, present_appointment_date, CURDATE())';
-        }
-
-        $query = $this->buildStaffQuery($filters);
-
-        $eligible = (clone $query)
-            ->whereNotNull('present_appointment_date')
-            ->whereRaw("{$yearsInRank} >= 3")
-            ->count();
-
-        $dueSoon = (clone $query)
-            ->whereNotNull('present_appointment_date')
-            ->whereRaw("{$yearsInRank} >= 2 AND {$yearsInRank} < 3")
-            ->count();
-
-        $notEligible = $total - $eligible - $dueSoon;
-
-        return collect([
-            ['label' => 'Eligible (3+ years)', 'count' => $eligible],
-            ['label' => 'Due Soon (2-3 years)', 'count' => $dueSoon],
-            ['label' => 'Not Yet Eligible', 'count' => max(0, $notEligible)],
-        ])
-            ->map(fn ($item) => [
-                'label' => $item['label'],
-                'count' => $item['count'],
-                'percentage' => $total > 0 ? round(($item['count'] / $total) * 100, 2) : 0,
-            ])
-            ->toArray();
-    }
-
-    /**
-     * Build documents query with filters applied.
-     */
-    private function buildDocumentsQuery(array $filters): \Illuminate\Database\Eloquent\Builder
-    {
-        $query = \App\Models\StaffDocument::query();
+        $query = StaffDocument::query();
 
         if (isset($filters['verification_status'])) {
             $query->where('verification_status', $filters['verification_status']);
@@ -1033,44 +495,474 @@ class StatisticsService
             $query->where('document_type', $filters['document_type']);
         }
 
+        if ($this->hasStaffFilters($filters)) {
+            $query->whereHas('staff', fn (Builder $staff) => $this->applyStaffFilters($staff, $filters));
+        }
+
         return $query;
     }
 
+    // ========================================================================
+    // DISTRIBUTIONS
+    // ========================================================================
+
     /**
-     * Get database-agnostic YEAR expression.
+     * @return array{label: string, count: int, percentage: float|int}
      */
-    private function getYearExpression(string $column): string
+    private function item(string $label, int $count, int $total): array
     {
-        $driver = config('database.default');
-        $connection = config("database.connections.{$driver}.driver");
-
-        if ($connection === 'sqlite') {
-            return "strftime('%Y', {$column})";
-        }
-
-        return "YEAR({$column})";
+        return [
+            'label' => $label,
+            'count' => $count,
+            'percentage' => $total > 0 ? round(($count / $total) * 100, 2) : 0,
+        ];
     }
 
     /**
-     * Get database-agnostic MONTH expression.
+     * Run a "label, COUNT(*) as count" query and shape its rows.
+     *
+     * @param  callable(mixed): string|null  $formatLabel
      */
-    private function getMonthExpression(string $column): string
+    private function grouped(Builder $query, int $total, string $fallbackLabel = 'Not Specified', ?callable $formatLabel = null): array
     {
-        $driver = config('database.default');
-        $connection = config("database.connections.{$driver}.driver");
+        return $query->toBase()->get()
+            ->map(function (object $row) use ($total, $fallbackLabel, $formatLabel): array {
+                $label = $row->label === null || $row->label === ''
+                    ? $fallbackLabel
+                    : ($formatLabel ? $formatLabel($row->label) : (string) $row->label);
 
-        if ($connection === 'sqlite') {
-            return "CAST(strftime('%m', {$column}) AS INTEGER)";
-        }
+                return $this->item($label, (int) $row->count, $total);
+            })
+            ->values()
+            ->all();
+    }
 
-        return "MONTH({$column})";
+    private function genderDistribution(Builder $staff, int $total): array
+    {
+        return $this->grouped(
+            (clone $staff)->selectRaw('staff.sex as label, COUNT(*) as count')->groupBy('staff.sex')->orderByDesc('count'),
+            $total,
+        );
     }
 
     /**
-     * Clear cached statistics.
+     * @param  array<string, mixed>  $filters
      */
-    public function clearCache(): void
+    private function maritalStatusDistribution(array $filters, ?int $total = null): array
     {
-        Cache::forget('statistics.all.'.md5(json_encode([])));
+        $details = $this->detailsQuery($filters);
+        $total ??= (clone $details)->count();
+
+        return $this->grouped(
+            $details->selectRaw('marital_status as label, COUNT(*) as count')->groupBy('marital_status')->orderByDesc('count'),
+            $total,
+        );
+    }
+
+    private function stateOfOriginDistribution(Builder $staff, int $total): array
+    {
+        return (clone $staff)
+            ->toBase()
+            ->selectRaw('staff.state_of_origin as label, COUNT(*) as count')
+            ->groupBy('staff.state_of_origin')
+            ->get()
+            ->groupBy(fn (object $row): string => $this->normalizeStateLabel($row->label))
+            ->map(fn ($rows, string $label): array => $this->item($label, (int) $rows->sum('count'), $total))
+            ->sortByDesc('count')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Title case, with F.C.T. and FCT treated as the same state.
+     */
+    private function normalizeStateLabel(?string $label): string
+    {
+        if ($label === null || trim($label) === '') {
+            return 'Not Specified';
+        }
+
+        $normalized = strtoupper(trim($label));
+        if (str_replace('.', '', $normalized) === 'FCT') {
+            return 'F.C.T.';
+        }
+
+        return ucwords(strtolower($normalized));
+    }
+
+    private function postingCategoryDistribution(Builder $staff, int $total): array
+    {
+        return $this->grouped(
+            (clone $staff)->selectRaw('staff.posting_category as label, COUNT(*) as count')->groupBy('staff.posting_category')->orderByDesc('count'),
+            $total,
+            'Not Posted',
+            fn (string $category): string => self::POSTING_CATEGORY_LABELS[$category] ?? 'Not Posted',
+        );
+    }
+
+    private function postingStateDistribution(Builder $staff, int $total): array
+    {
+        return $this->grouped(
+            (clone $staff)
+                ->join('states', 'staff.posting_state_id', '=', 'states.id')
+                ->selectRaw('states.state as label, COUNT(*) as count')
+                ->groupBy('states.state')
+                ->orderByDesc('count'),
+            $total,
+            'Unassigned',
+        );
+    }
+
+    private function zoneDistribution(Builder $staff, int $total): array
+    {
+        return $this->grouped(
+            (clone $staff)
+                ->join('zones', 'staff.zone_id', '=', 'zones.id')
+                ->selectRaw('zones.zone as label, COUNT(*) as count')
+                ->groupBy('zones.zone')
+                ->orderBy('zones.zone'),
+            $total,
+            'Unassigned',
+            fn (string $zone): string => 'Zone '.$zone,
+        );
+    }
+
+    /**
+     * Ranks are stored as ranking ids; older rows that hold a title show as-is.
+     */
+    private function rankDistribution(Builder $staff, int $total, string $column): array
+    {
+        return $this->grouped(
+            (clone $staff)
+                ->leftJoin('rankings as rank_lookup', 'rank_lookup.id', '=', "staff.{$column}")
+                ->selectRaw("COALESCE(rank_lookup.title, staff.{$column}) as label, COUNT(*) as count")
+                ->groupBy('label')
+                ->orderByDesc('count'),
+            $total,
+        );
+    }
+
+    private function presentRankDistribution(Builder $staff, int $total): array
+    {
+        return $this->rankDistribution($staff, $total, 'present_rank');
+    }
+
+    private function initialRankDistribution(Builder $staff, int $total): array
+    {
+        return $this->rankDistribution($staff, $total, 'initial_rank');
+    }
+
+    private function levelDistribution(Builder $staff, int $total): array
+    {
+        $concat = $this->isSqlite() ? "'GL-' || staff.level" : "CONCAT('GL-', staff.level)";
+
+        return $this->grouped(
+            (clone $staff)
+                ->leftJoin('levels', 'staff.level', '=', 'levels.level_number')
+                ->selectRaw("COALESCE(levels.level, {$concat}) as label, COUNT(*) as count")
+                ->groupBy('label', 'staff.level')
+                ->orderBy('staff.level'),
+            $total,
+        );
+    }
+
+    private function departmentDistribution(Builder $staff, int $total): array
+    {
+        return $this->grouped(
+            (clone $staff)->selectRaw('staff.department as label, COUNT(*) as count')->groupBy('staff.department')->orderByDesc('count'),
+            $total,
+        );
+    }
+
+    /**
+     * Grouped by the statuses lookup (the same field the Statuses filter uses).
+     */
+    private function staffStatusDistribution(Builder $staff, int $total): array
+    {
+        return $this->grouped(
+            (clone $staff)
+                ->leftJoin('statuses', 'statuses.id', '=', 'staff.staff_status_id')
+                ->selectRaw('statuses.name as label, COUNT(*) as count')
+                ->groupBy('statuses.name')
+                ->orderByDesc('count'),
+            $total,
+            'No Status Set',
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    private function educationTypeDistribution(array $filters): array
+    {
+        $education = $this->educationQuery($filters);
+        $total = (clone $education)->count();
+
+        return $this->grouped(
+            $education->selectRaw('type as label, COUNT(*) as count')->groupBy('type')->orderByDesc('count'),
+            $total,
+        );
+    }
+
+    /**
+     * By-year and by-month appointment counts from one grouped query.
+     *
+     * @return array{by_year: list<array>, by_month: list<array>}
+     */
+    private function appointmentsByYearAndMonth(Builder $staff, int $total): array
+    {
+        $year = $this->yearExpression('staff.date_of_first_appointment');
+        $month = $this->monthExpression('staff.date_of_first_appointment');
+
+        $rows = (clone $staff)
+            ->toBase()
+            ->selectRaw("{$year} as year, {$month} as month, COUNT(*) as count")
+            ->whereNotNull('staff.date_of_first_appointment')
+            ->groupBy('year', 'month')
+            ->get();
+
+        $sumBy = fn (string $key) => $rows
+            ->groupBy(fn (object $row): int => (int) $row->{$key})
+            ->map(fn ($group): int => (int) $group->sum('count'))
+            ->sortKeys();
+
+        return [
+            'by_year' => $sumBy('year')
+                ->map(fn (int $count, int $year): array => $this->item((string) $year, $count, $total))
+                ->values()
+                ->all(),
+            'by_month' => $sumBy('month')
+                ->map(fn (int $count, int $month): array => $this->item(self::MONTHS[$month] ?? (string) $month, $count, $total))
+                ->values()
+                ->all(),
+        ];
+    }
+
+    /**
+     * The staff count and appointment-date summary in one query.
+     *
+     * @return array{total: int, summary: array{with_date: int, without_date: int, earliest: string|null, latest: string|null}}
+     */
+    private function staffTotals(Builder $staff): array
+    {
+        $row = (clone $staff)
+            ->toBase()
+            ->selectRaw('COUNT(*) as total, COUNT(staff.date_of_first_appointment) as with_date, MIN(staff.date_of_first_appointment) as earliest, MAX(staff.date_of_first_appointment) as latest')
+            ->first();
+
+        $total = (int) ($row->total ?? 0);
+        $withDate = (int) ($row->with_date ?? 0);
+
+        return [
+            'total' => $total,
+            'summary' => [
+                'with_date' => $withDate,
+                'without_date' => $total - $withDate,
+                'earliest' => $row->earliest ?? null,
+                'latest' => $row->latest ?? null,
+            ],
+        ];
+    }
+
+    private function appointmentByStateOriginYear(Builder $staff): array
+    {
+        $year = $this->yearExpression('staff.date_of_first_appointment');
+
+        return (clone $staff)
+            ->toBase()
+            ->selectRaw("staff.state_of_origin as state_of_origin, {$year} as year, COUNT(*) as count")
+            ->whereNotNull('staff.date_of_first_appointment')
+            ->whereNotNull('staff.state_of_origin')
+            ->groupBy('staff.state_of_origin', 'year')
+            ->orderBy('staff.state_of_origin')
+            ->orderBy('year')
+            ->get()
+            ->map(fn (object $row): array => [
+                'state' => $this->normalizeStateLabel($row->state_of_origin),
+                'year' => $row->year,
+                'count' => (int) $row->count,
+            ])
+            ->all();
+    }
+
+    /**
+     * Bucketed in SQL: one grouped query instead of loading every staff row.
+     */
+    private function ageGroupsDistribution(Builder $staff, int $total): array
+    {
+        $today = Carbon::today();
+        $cases = [];
+        $bindings = [];
+        foreach (self::AGE_BUCKETS as $label => $belowAge) {
+            $cases[] = 'WHEN staff.dob > ? THEN ?';
+            $bindings[] = $today->copy()->subYears($belowAge)->toDateString();
+            $bindings[] = $label;
+        }
+        $bindings[] = '60+';
+
+        $counts = (clone $staff)
+            ->toBase()
+            ->selectRaw('CASE '.implode(' ', $cases).' ELSE ? END as bucket, COUNT(*) as count', $bindings)
+            ->whereNotNull('staff.dob')
+            ->groupBy('bucket')
+            ->pluck('count', 'bucket');
+
+        return collect([...array_keys(self::AGE_BUCKETS), '60+'])
+            ->filter(fn (string $label): bool => (int) ($counts[$label] ?? 0) > 0)
+            ->map(fn (string $label): array => $this->item($label, (int) $counts[$label], $total))
+            ->values()
+            ->all();
+    }
+
+    private function prisonDistribution(Builder $staff, int $total): array
+    {
+        return $this->grouped(
+            (clone $staff)
+                ->where('staff.posting_category', 'custodial_center')
+                ->join('prisons', 'staff.prison', '=', 'prisons.id')
+                ->selectRaw('prisons.prison_name as label, COUNT(*) as count')
+                ->groupBy('prisons.prison_name')
+                ->orderByDesc('count'),
+            $total,
+            'Unassigned',
+        );
+    }
+
+    private function lgaDistribution(Builder $staff, int $total): array
+    {
+        return $this->grouped(
+            (clone $staff)
+                ->selectRaw('staff.lga as label, COUNT(*) as count')
+                ->whereNotNull('staff.lga')
+                ->where('staff.lga', '!=', '')
+                ->groupBy('staff.lga')
+                ->orderByDesc('count'),
+            $total,
+            'Not Specified',
+            fn (string $lga): string => ucwords(strtolower($lga)),
+        );
+    }
+
+    /**
+     * Separate buckets that add up to the staff total, counted in one query.
+     */
+    private function retirementEligibilityDistribution(Builder $staff, int $total): array
+    {
+        $age57 = Carbon::today()->subYears(57)->toDateString();
+        $age59 = Carbon::today()->subYears(59)->toDateString();
+
+        $row = (clone $staff)
+            ->toBase()
+            ->selectRaw(
+                'SUM(CASE WHEN staff.dob <= ? AND staff.dob > ? THEN 1 ELSE 0 END) as eligible,
+                 SUM(CASE WHEN staff.dob <= ? THEN 1 ELSE 0 END) as due,
+                 SUM(CASE WHEN staff.dob > ? THEN 1 ELSE 0 END) as not_yet,
+                 SUM(CASE WHEN staff.dob IS NULL THEN 1 ELSE 0 END) as no_date',
+                [$age57, $age59, $age59, $age57],
+            )
+            ->first();
+
+        return $this->buckets([
+            'Eligible (57-58 years)' => $row->eligible ?? 0,
+            'Due in 1 Year (59+ years)' => $row->due ?? 0,
+            'Not Yet Eligible (under 57)' => $row->not_yet ?? 0,
+            'No Date of Birth' => $row->no_date ?? 0,
+        ], $total, ['No Date of Birth']);
+    }
+
+    /**
+     * Years in the current rank, as separate buckets counted in one query.
+     */
+    private function promotionEligibilityDistribution(Builder $staff, int $total): array
+    {
+        $threeYears = Carbon::today()->subYears(3)->toDateString();
+        $twoYears = Carbon::today()->subYears(2)->toDateString();
+
+        $row = (clone $staff)
+            ->toBase()
+            ->selectRaw(
+                'SUM(CASE WHEN staff.present_appointment_date <= ? THEN 1 ELSE 0 END) as eligible,
+                 SUM(CASE WHEN staff.present_appointment_date <= ? AND staff.present_appointment_date > ? THEN 1 ELSE 0 END) as due_soon,
+                 SUM(CASE WHEN staff.present_appointment_date > ? THEN 1 ELSE 0 END) as not_yet,
+                 SUM(CASE WHEN staff.present_appointment_date IS NULL THEN 1 ELSE 0 END) as no_date',
+                [$threeYears, $twoYears, $threeYears, $twoYears],
+            )
+            ->first();
+
+        return $this->buckets([
+            'Eligible (3+ years)' => $row->eligible ?? 0,
+            'Due Soon (2-3 years)' => $row->due_soon ?? 0,
+            'Not Yet Eligible' => $row->not_yet ?? 0,
+            'No Appointment Date' => $row->no_date ?? 0,
+        ], $total, ['No Appointment Date']);
+    }
+
+    private function documentVerificationDistribution(Builder $documents, int $total): array
+    {
+        return $this->grouped(
+            (clone $documents)->selectRaw('verification_status as label, COUNT(*) as count')->groupBy('verification_status')->orderByDesc('count'),
+            $total,
+            'Unknown',
+            fn (string $status): string => ucfirst($status),
+        );
+    }
+
+    private function documentExpiryDistribution(Builder $documents, int $total): array
+    {
+        $today = Carbon::today()->toDateString();
+        $soon = Carbon::today()->addDays(31)->toDateString();
+
+        $row = (clone $documents)
+            ->toBase()
+            ->selectRaw(
+                'SUM(CASE WHEN expires_at < ? THEN 1 ELSE 0 END) as expired,
+                 SUM(CASE WHEN expires_at >= ? AND expires_at < ? THEN 1 ELSE 0 END) as expiring,
+                 SUM(CASE WHEN expires_at >= ? THEN 1 ELSE 0 END) as valid,
+                 SUM(CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END) as no_expiry',
+                [$today, $today, $soon, $soon],
+            )
+            ->first();
+
+        $counts = [
+            'Expired' => $row->expired ?? 0,
+            'Expiring Soon (30 days)' => $row->expiring ?? 0,
+            'Valid' => $row->valid ?? 0,
+            'No Expiry Date' => $row->no_expiry ?? 0,
+        ];
+
+        return $this->buckets($counts, $total, array_keys($counts));
+    }
+
+    /**
+     * @param  array<string, int|string|null>  $counts
+     * @param  list<string>  $hideWhenZero  Buckets left out when empty.
+     */
+    private function buckets(array $counts, int $total, array $hideWhenZero = []): array
+    {
+        return collect($counts)
+            ->map(fn ($count): int => (int) $count)
+            ->reject(fn (int $count, string $label): bool => $count === 0 && in_array($label, $hideWhenZero, true))
+            ->map(fn (int $count, string $label): array => $this->item($label, $count, $total))
+            ->values()
+            ->all();
+    }
+
+    // ========================================================================
+    // SQL HELPERS
+    // ========================================================================
+
+    private function isSqlite(): bool
+    {
+        return config('database.connections.'.config('database.default').'.driver') === 'sqlite';
+    }
+
+    private function yearExpression(string $column): string
+    {
+        return $this->isSqlite() ? "strftime('%Y', {$column})" : "YEAR({$column})";
+    }
+
+    private function monthExpression(string $column): string
+    {
+        return $this->isSqlite() ? "CAST(strftime('%m', {$column}) AS INTEGER)" : "MONTH({$column})";
     }
 }

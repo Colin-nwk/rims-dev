@@ -93,6 +93,9 @@ class StaffReportController extends Controller
         $fileName = trim((string) $request->validated('file_name', 'staff-report')) ?: 'staff-report';
 
         $format = $request->validated('format');
+        if ($format === 'pdf') {
+            $this->reports->ensurePdfFits($criteria, $scope);
+        }
 
         Log::info('Staff report export started', [
             'actor_id' => $request->user()->getAuthIdentifier(),

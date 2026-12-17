@@ -8,3 +8,4 @@ export * from "./StaffDocumentRejectModal";
 export * from "./StaffDocumentVerifyModal";
 export * from "./StaffDocumentsTable";
 export * from "./StaffDocumentsTableStaff";
+export * from "./StaffDocumentStatusSummary";

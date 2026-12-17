@@ -25,6 +25,28 @@ class ComplaintControllerTest extends TestCase
         (new \App\Providers\AppServiceProvider($this->app))->boot(); // Reboot gates
     }
 
+    public function test_staff_can_create_ticket_in_profile_update_category()
+    {
+        $staff = Staff::factory()->create(['password' => Hash::make('password')]);
+        \Illuminate\Support\Facades\Gate::define('complaint.create', fn () => true);
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/complaints', [
+                'subject' => 'Profile update request: Surname',
+                'category' => 'Profile Update',
+                'message' => 'Please update my surname on the register.',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.category', 'Profile Update');
+
+        $this->assertDatabaseHas('complaints', ['subject' => 'Profile update request: Surname', 'category' => 'Profile Update']);
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/complaints', ['subject' => 'Bad', 'category' => 'Profile'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('category');
+    }
+
     public function test_user_without_permission_sees_only_own_complaints()
     {
         $me = Staff::factory()->create(['password' => Hash::make('password')]);
@@ -61,14 +83,14 @@ class ComplaintControllerTest extends TestCase
         $state1 = State::factory()->create();
         $state2 = State::factory()->create();
 
-        $admin = Staff::factory()->create(['assigned_state' => $state1->id]);
+        $admin = Staff::factory()->create(['posting_state_id' => $state1->id]);
         // Role is NOT scopeless
         $role = Role::create(['name' => 'State Admin', 'slug' => 'state-admin', 'scopeless' => false]);
         $role->permissions()->attach(Permission::where('name', 'complaint.view')->first());
         $admin->roles()->attach($role);
 
-        $staffInState1 = Staff::factory()->create(['assigned_state' => $state1->id]);
-        $staffInState2 = Staff::factory()->create(['assigned_state' => $state2->id]);
+        $staffInState1 = Staff::factory()->create(['posting_state_id' => $state1->id]);
+        $staffInState2 = Staff::factory()->create(['posting_state_id' => $state2->id]);
 
         Complaint::create(['subject' => 'State 1 Complaint', 'category' => 'IT', 'created_by' => $staffInState1->id, 'created_by_type' => Staff::class]);
         Complaint::create(['subject' => 'State 2 Complaint', 'category' => 'IT', 'created_by' => $staffInState2->id, 'created_by_type' => Staff::class]);
@@ -139,13 +161,13 @@ class ComplaintControllerTest extends TestCase
         $state1 = State::factory()->create();
         $state2 = State::factory()->create();
 
-        $admin = Staff::factory()->create(['assigned_state' => $state1->id]);
+        $admin = Staff::factory()->create(['posting_state_id' => $state1->id]);
         $role = Role::create(['name' => 'State Resolver', 'slug' => 'state-resolver', 'state_id' => $state1->id, 'scopeless' => false]);
         $role->permissions()->attach(Permission::firstOrCreate(['name' => 'complaint.resolve']));
         $admin->roles()->attach($role);
 
         // Complaint created by staff in State 2
-        $targetStaff = Staff::factory()->create(['assigned_state' => $state2->id]);
+        $targetStaff = Staff::factory()->create(['posting_state_id' => $state2->id]);
         $complaint = Complaint::create(['subject' => 'Out of Scope', 'category' => 'IT', 'created_by' => $targetStaff->id, 'created_by_type' => Staff::class]);
 
         $response = $this->actingAs($admin)->patchJson("/api/v1/complaints/{$complaint->id}/status", [

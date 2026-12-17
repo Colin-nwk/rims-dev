@@ -141,6 +141,21 @@ class RimsMigrationService
         return $this->result();
     }
 
+    /**
+     * Posting category for a legacy staff record (legacy state 38 was National Headquarters).
+     */
+    protected function legacyPostingCategory(object $oldStaffRecord): ?string
+    {
+        $stateId = $this->parseInteger($oldStaffRecord->assigned_state);
+
+        return match (true) {
+            (bool) $this->parseInteger($oldStaffRecord->prison) => PostingResolver::CUSTODIAL_CENTER,
+            $stateId === PostingResolver::LEGACY_HEADQUARTERS_STATE_ID => PostingResolver::HEADQUARTERS,
+            (bool) $stateId => PostingResolver::STATE,
+            default => null,
+        };
+    }
+
     protected function mapStaffData(object $oldStaffRecord, string $timestamp, string $fallbackPasswordHash): array
     {
         $staff = [
@@ -148,7 +163,10 @@ class RimsMigrationService
             'email' => filled(trim((string) $oldStaffRecord->email)) ? trim((string) $oldStaffRecord->email) : null,
             'password' => $oldStaffRecord->pwrd ?: $fallbackPasswordHash,
             'phone_number' => $oldStaffRecord->phone,
-            'assigned_state' => $this->parseInteger($oldStaffRecord->assigned_state),
+            'posting_category' => $this->legacyPostingCategory($oldStaffRecord),
+            'posting_state_id' => $this->legacyPostingCategory($oldStaffRecord) === PostingResolver::HEADQUARTERS
+                ? null
+                : $this->parseInteger($oldStaffRecord->assigned_state),
             'prison' => $this->parseInteger($oldStaffRecord->prison),
             'surname' => $oldStaffRecord->sname,
             'first_name' => $oldStaffRecord->fname,
@@ -162,8 +180,6 @@ class RimsMigrationService
             'date_of_first_appointment' => $this->parseDate($oldStaffRecord->first_appt_date),
             'present_appointment_date' => $this->parseDate($oldStaffRecord->present_appt_date),
             'command_post_date' => $this->parseDate($oldStaffRecord->presentCommand_post_date),
-            'initial_command' => $oldStaffRecord->initialCommand,
-            'present_command' => $oldStaffRecord->presentCommand,
             'state_of_origin' => $oldStaffRecord->stateOfOrigin,
             'lga' => $oldStaffRecord->lga,
             'department' => $oldStaffRecord->dept,

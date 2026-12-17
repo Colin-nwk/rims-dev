@@ -1,21 +1,30 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { Formik, Form, Field, type FormikHelpers } from "formik";
 import { toFormikValidationSchema } from "zod-formik-adapter";
 import { HelpCircle } from "lucide-react";
 import { Modal, ModalFooter } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { applyServerFieldErrors } from "@/lib/api/errors";
 import {
   COMPLAINT_CATEGORIES,
+  type ComplaintCategory,
   createComplaintSchema,
   type CreateComplaintFormData,
 } from "@/lib/api/complaints";
 
+const MESSAGE_MAX_LENGTH = 5000;
+
 interface NewComplaintModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Rejects when the ticket could not be created; field errors from the server are shown on the form. */
   onSubmit: (data: CreateComplaintFormData) => Promise<void>;
   isLoading?: boolean;
+  /** Pre-filled subject, e.g. when arriving from a locked profile field. */
+  defaultSubject?: string;
+  /** Pre-selected category. */
+  defaultCategory?: ComplaintCategory;
 }
 
 const CATEGORY_OPTIONS = COMPLAINT_CATEGORIES.map((cat) => ({
@@ -30,30 +39,41 @@ const PRIORITY_OPTIONS = [
   { value: "critical", label: "Critical", description: "Urgent attention needed" },
 ] as const;
 
+const FIELD_CLASS =
+  "flex h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-ncos-green-500 focus:border-transparent transition-all";
+
 export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({
   isOpen,
   onClose,
   onSubmit,
   isLoading = false,
+  defaultSubject = "",
+  defaultCategory = "Other",
 }) => {
-  const initialValues: CreateComplaintFormData = {
-    subject: "",
-    category: "Other",
-    priority: "medium",
-  };
+  const initialValues = useMemo<CreateComplaintFormData>(
+    () => ({
+      subject: defaultSubject,
+      category: defaultCategory,
+      priority: "medium",
+      message: "",
+    }),
+    [defaultSubject, defaultCategory],
+  );
 
   const handleSubmit = async (
     values: CreateComplaintFormData,
-    { setSubmitting, resetForm }: FormikHelpers<CreateComplaintFormData>,
+    helpers: FormikHelpers<CreateComplaintFormData>,
   ) => {
     try {
       await onSubmit(values);
-      resetForm();
+      helpers.resetForm();
       onClose();
-    } catch {
-      // Error handled by parent
+    } catch (error) {
+      // Server-side problems with a field (e.g. a too short description) show on that field;
+      // anything else was already reported by the page.
+      applyServerFieldErrors(error, helpers);
     } finally {
-      setSubmitting(false);
+      helpers.setSubmitting(false);
     }
   };
 
@@ -73,13 +93,15 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({
       closeOnBackdrop={!isLoading}
       closeOnEscape={!isLoading}
     >
+      {/* A fresh form each time it opens or the suggested subject/category changes */}
       <Formik
+        key={`${isOpen}-${defaultSubject}-${defaultCategory}`}
         initialValues={initialValues}
         validationSchema={toFormikValidationSchema(createComplaintSchema)}
         onSubmit={handleSubmit}
       >
         {({ errors, touched, isSubmitting, values }) => (
-          <Form className="space-y-5">
+          <Form className="space-y-5" noValidate>
             {/* Subject */}
             <div>
               <label
@@ -94,6 +116,7 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({
                 name="subject"
                 placeholder="Brief summary of your issue"
                 disabled={isSubmitting}
+                aria-invalid={!!(touched.subject && errors.subject)}
                 className={
                   touched.subject && errors.subject ? "border-red-500" : ""
                 }
@@ -118,7 +141,7 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({
                   id="category"
                   name="category"
                   disabled={isSubmitting}
-                  className="flex h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-ncos-green-500 focus:border-transparent transition-all"
+                  className={FIELD_CLASS}
                 >
                   {CATEGORY_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -126,6 +149,9 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({
                     </option>
                   ))}
                 </Field>
+                {touched.category && errors.category && (
+                  <p className="mt-1 text-xs text-red-600">{errors.category}</p>
+                )}
               </div>
 
               {/* Priority */}
@@ -141,7 +167,7 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({
                   id="priority"
                   name="priority"
                   disabled={isSubmitting}
-                  className="flex h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-ncos-green-500 focus:border-transparent transition-all"
+                  className={FIELD_CLASS}
                 >
                   {PRIORITY_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -149,6 +175,9 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({
                     </option>
                   ))}
                 </Field>
+                {touched.priority && errors.priority && (
+                  <p className="mt-1 text-xs text-red-600">{errors.priority}</p>
+                )}
               </div>
             </div>
 
@@ -161,6 +190,44 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({
                 </span>{" "}
                 {PRIORITY_OPTIONS.find((p) => p.value === values.priority)?.description}
               </p>
+            </div>
+
+            {/* Message: the first message of the ticket, so there is something to answer */}
+            <div>
+              <div className="flex items-baseline justify-between mb-1.5">
+                <label
+                  htmlFor="message"
+                  className="block text-sm font-medium text-slate-700"
+                >
+                  Describe the issue <span className="text-red-500">*</span>
+                </label>
+                <span
+                  className={`text-xs ${
+                    values.message.length > MESSAGE_MAX_LENGTH
+                      ? "text-red-600 font-medium"
+                      : "text-slate-400"
+                  }`}
+                >
+                  {values.message.length}/{MESSAGE_MAX_LENGTH}
+                </span>
+              </div>
+              <Field
+                as="textarea"
+                id="message"
+                name="message"
+                rows={5}
+                placeholder="Tell us what happened and what you need help with"
+                disabled={isSubmitting}
+                aria-invalid={!!(touched.message && errors.message)}
+                className={`w-full resize-y rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-ncos-green-500 focus:border-transparent transition-all ${
+                  touched.message && errors.message
+                    ? "border-red-500"
+                    : "border-slate-300"
+                }`}
+              />
+              {touched.message && errors.message && (
+                <p className="mt-1 text-xs text-red-600">{errors.message}</p>
+              )}
             </div>
 
             {/* Footer */}

@@ -46,6 +46,27 @@ class User extends Authenticatable
 
     public $filterable = ['id']; // Minimal filters for user for now
 
+    /** @var list<string> */
+    public $sortable = ['name', 'email', 'status', 'created_at'];
+
+    /**
+     * Status arrives as "active" / "inactive" / "suspended"; the column stores 1 / 0 / 2.
+     */
+    public function filterStatus(\Illuminate\Database\Eloquent\Builder $query, mixed $value): void
+    {
+        if (is_string($value) && array_key_exists($value, self::STATUS_REVERSE_MAP)) {
+            $query->where('status', self::STATUS_REVERSE_MAP[$value]);
+        }
+    }
+
+    /**
+     * Change requests (create, update, delete) raised for this account.
+     */
+    public function changeRequests(): \Illuminate\Database\Eloquent\Relations\MorphMany
+    {
+        return $this->morphMany(ChangeRequest::class, 'model');
+    }
+
     /**
      * The attributes that should be hidden for serialization.
      *

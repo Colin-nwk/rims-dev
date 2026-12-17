@@ -1,19 +1,10 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useMemo, useState } from "react";
 import {
   flexRender,
   getCoreRowModel,
   getSortedRowModel,
   type ColumnDef,
-  type RowSelectionState,
   type SortingState,
-  type Table,
-  type Updater,
   useReactTable,
 } from "@tanstack/react-table";
 import {
@@ -34,29 +25,6 @@ import {
   getStaffDocumentTypeLabel,
 } from "@/lib/api/staff-documents";
 
-const SelectAllCheckbox: React.FC<{ table: Table<StaffDocument> }> = ({
-  table,
-}) => {
-  const checkboxRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (checkboxRef.current) {
-      checkboxRef.current.indeterminate =
-        table.getIsSomeRowsSelected() && !table.getIsAllRowsSelected();
-    }
-  }, [table]);
-
-  return (
-    <input
-      ref={checkboxRef}
-      type="checkbox"
-      checked={table.getIsAllRowsSelected()}
-      onChange={table.getToggleAllRowsSelectedHandler()}
-      className="w-4 h-4 rounded border-slate-300 text-ncos-green-900 focus:ring-ncos-green-500"
-    />
-  );
-};
-
 interface StaffDocumentsTableStaffProps {
   data: StaffDocument[];
   isLoading?: boolean;
@@ -64,8 +32,8 @@ interface StaffDocumentsTableStaffProps {
   onDownload?: (document: StaffDocument) => void;
   onEdit?: (document: StaffDocument) => void;
   onDelete?: (document: StaffDocument) => void;
-  selectedRows?: number[];
-  onSelectRows?: (ids: number[]) => void;
+  /** True while this document's download is in progress. */
+  isDownloadPending?: (id: number) => boolean;
 }
 
 function formatDate(value?: string | null): string {
@@ -89,48 +57,12 @@ export function StaffDocumentsTableStaff({
   onDownload,
   onEdit,
   onDelete,
-  onSelectRows,
+  isDownloadPending,
 }: StaffDocumentsTableStaffProps) {
   const [sorting, setSorting] = useState<SortingState>([]);
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
-
-  const handleRowSelectionChange = useCallback(
-    (updaterOrValue: Updater<RowSelectionState>) => {
-      setRowSelection((prev) => {
-        const newSelection =
-          typeof updaterOrValue === "function"
-            ? updaterOrValue(prev)
-            : updaterOrValue;
-
-        if (onSelectRows) {
-          const selectedIds = Object.keys(newSelection)
-            .filter((key) => newSelection[key])
-            .map((id) => parseInt(id, 10));
-          onSelectRows(selectedIds);
-        }
-
-        return newSelection;
-      });
-    },
-    [onSelectRows],
-  );
 
   const columns = useMemo<ColumnDef<StaffDocument>[]>(
     () => [
-      {
-        id: "select",
-        header: ({ table }) => <SelectAllCheckbox table={table} />,
-        cell: ({ row }) => (
-          <input
-            type="checkbox"
-            checked={row.getIsSelected()}
-            onChange={row.getToggleSelectedHandler()}
-            className="w-4 h-4 rounded border-slate-300 text-ncos-green-900 focus:ring-ncos-green-500"
-          />
-        ),
-        enableSorting: false,
-        size: 40,
-      },
       {
         id: "document",
         header: "Document",
@@ -208,7 +140,7 @@ export function StaffDocumentsTableStaff({
             {onView && (
               <button
                 onClick={() => onView(row.original)}
-                className="p-1.5 text-slate-600 hover:text-ncos-green-600 hover:bg-ncos-green-50 rounded-lg transition-colors"
+                className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600 transition-colors"
                 title="View details"
               >
                 <Eye className="w-4 h-4" />
@@ -217,16 +149,21 @@ export function StaffDocumentsTableStaff({
             {onDownload && (
               <button
                 onClick={() => onDownload(row.original)}
-                className="p-1.5 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                disabled={isDownloadPending?.(row.original.id)}
+                className="p-1.5 rounded-lg hover:bg-indigo-50 text-indigo-600 transition-colors disabled:opacity-60 disabled:cursor-wait"
                 title="Download"
               >
-                <Download className="w-4 h-4" />
+                {isDownloadPending?.(row.original.id) ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
               </button>
             )}
             {onEdit && (
               <button
                 onClick={() => onEdit(row.original)}
-                className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                className="p-1.5 rounded-lg hover:bg-amber-50 text-amber-600 transition-colors"
                 title="Edit"
               >
                 <Edit className="w-4 h-4" />
@@ -235,7 +172,7 @@ export function StaffDocumentsTableStaff({
             {onDelete && (
               <button
                 onClick={() => onDelete(row.original)}
-                className="p-1.5 text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                className="p-1.5 rounded-lg hover:bg-red-50 text-red-600 transition-colors"
                 title="Delete"
               >
                 <Trash2 className="w-4 h-4" />
@@ -247,7 +184,7 @@ export function StaffDocumentsTableStaff({
         size: 140,
       },
     ],
-    [onView, onDownload, onEdit, onDelete],
+    [onView, onDownload, onEdit, onDelete, isDownloadPending],
   );
 
   const table = useReactTable({
@@ -255,10 +192,7 @@ export function StaffDocumentsTableStaff({
     columns,
     state: {
       sorting,
-      rowSelection,
     },
-    enableRowSelection: true,
-    onRowSelectionChange: handleRowSelectionChange,
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -305,8 +239,7 @@ export function StaffDocumentsTableStaff({
                 {headerGroup.headers.map((header) => (
                   <th
                     key={header.id}
-                    className="px-4 py-3.5 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider"
-                    style={{ width: header.getSize() }}
+                    className="px-4 py-3.5 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider whitespace-nowrap"
                   >
                     {header.isPlaceholder ? null : (
                       <div

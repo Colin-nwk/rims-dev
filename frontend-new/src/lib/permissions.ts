@@ -1,0 +1,46 @@
+/**
+ * Every permission name, mirroring backend/app/Support/Permissions.php.
+ * A backend test fails when this list and the backend list differ.
+ */
+export const PERMISSIONS = {
+  STAFF_VIEW: "staff.view",
+  STAFF_CREATE: "staff.create",
+  STAFF_EDIT: "staff.edit",
+  STAFF_DELETE: "staff.delete",
+  STAFF_EDUCATION_VIEW: "staff-education.view",
+  STAFF_EDUCATION_CREATE: "staff-education.create",
+  STAFF_EDUCATION_EDIT: "staff-education.edit",
+  STAFF_EDUCATION_DELETE: "staff-education.delete",
+  STAFF_DOCUMENT_VIEW: "staff-document.view",
+  STAFF_DOCUMENT_CREATE: "staff-document.create",
+  STAFF_DOCUMENT_EDIT: "staff-document.edit",
+  STAFF_DOCUMENT_DELETE: "staff-document.delete",
+  STAFF_DOCUMENT_VERIFY: "staff-document.verify",
+  STAFF_POSTING_VIEW: "staff-posting.view",
+  STAFF_POSTING_CREATE: "staff-posting.create",
+  STAFF_POSTING_EDIT: "staff-posting.edit",
+  STAFF_POSTING_DELETE: "staff-posting.delete",
+  USER_VIEW: "user.view",
+  USER_CREATE: "user.create",
+  USER_EDIT: "user.edit",
+  USER_DELETE: "user.delete",
+  COMPLAINT_VIEW: "complaint.view",
+  COMPLAINT_CREATE: "complaint.create",
+  COMPLAINT_REPLY: "complaint.reply",
+  COMPLAINT_RESOLVE: "complaint.resolve",
+  COMPLAINT_DELETE: "complaint.delete",
+  CHANGE_REQUEST_VIEW: "change_request.view",
+  CHANGE_REQUEST_VIEW_ALL: "change_request.view_all",
+  CHANGE_REQUEST_APPROVE: "change_request.approve",
+  CHANGE_REQUEST_REJECT: "change_request.reject",
+  ROLE_VIEW: "role.view",
+  ROLE_CREATE: "role.create",
+  ROLE_EDIT: "role.edit",
+  ROLE_DELETE: "role.delete",
+  REPORT_VIEW: "report.view",
+  GENERIC_CREATE: "generic.create",
+  GENERIC_EDIT: "generic.edit",
+  GENERIC_DELETE: "generic.delete",
+} as const;
+
+export type PermissionName = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];

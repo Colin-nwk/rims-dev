@@ -1,10 +1,20 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { staffEducationService, type StaffEducationPaginatedResponse } from "./staffEducationService";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  staffEducationService,
+  type StaffEducationPaginatedResponse,
+} from "./staffEducationService";
+import { changeRequestQueryKeys } from "../change-requests/changeRequestService";
 import type { QueryOptions } from "../types";
 import type {
   CreateStaffEducationDTO,
   StaffEducationFilters,
   UpdateStaffEducationDTO,
+  UploadProgressHandler,
 } from "./types";
 
 // Export types
@@ -30,7 +40,13 @@ export const useStaffEducation = (
 ) => {
   return useQuery({
     queryKey: staffEducationKeys.list({ ...options, ...filters }),
-    queryFn: () => staffEducationService.getAll(options, filters),
+    // The abort signal cancels a request that a newer filter/page/sort replaced
+    queryFn: ({ signal }) =>
+      staffEducationService.getAll(options, filters, signal),
+    // Keep showing the previous page while the next one loads (no skeleton flash)
+    placeholderData: keepPreviousData,
+    // Create/update go through approval, so the list rarely changes under the user
+    refetchOnWindowFocus: false,
   });
 };
 
@@ -45,43 +61,51 @@ export const useStaffEducationById = (id: number, enabled = true) => {
   });
 };
 
+export interface CreateStaffEducationVariables {
+  data: CreateStaffEducationDTO;
+  onUploadProgress?: UploadProgressHandler;
+}
+
+export interface UpdateStaffEducationVariables {
+  id: number;
+  data: UpdateStaffEducationDTO;
+  onUploadProgress?: UploadProgressHandler;
+}
+
 /**
- * Hook to create new education record
+ * Hook to create new education record.
+ * Creating only files a pending change request, so the list itself does not change.
  */
 export const useCreateStaffEducation = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (data: CreateStaffEducationDTO) =>
-      staffEducationService.create(data),
+    mutationFn: ({ data, onUploadProgress }: CreateStaffEducationVariables) =>
+      staffEducationService.create(data, { onUploadProgress }),
     onSuccess: () => {
-      // Invalidate and refetch lists
-      queryClient.invalidateQueries({ queryKey: staffEducationKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: changeRequestQueryKeys.all });
     },
   });
 };
 
 /**
- * Hook to update education record
+ * Hook to update education record.
+ * Updating only files a pending change request, so the list itself does not change.
  */
 export const useUpdateStaffEducation = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ id, data }: { id: number; data: UpdateStaffEducationDTO }) =>
-      staffEducationService.update(id, data),
-    onSuccess: (_response, variables) => {
-      // Invalidate lists and specific detail
-      queryClient.invalidateQueries({ queryKey: staffEducationKeys.lists() });
-      queryClient.invalidateQueries({
-        queryKey: staffEducationKeys.detail(variables.id),
-      });
+    mutationFn: ({ id, data, onUploadProgress }: UpdateStaffEducationVariables) =>
+      staffEducationService.update(id, data, { onUploadProgress }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: changeRequestQueryKeys.all });
     },
   });
 };
 
 /**
- * Hook to delete education record
+ * Hook to delete education record (takes effect immediately)
  */
 export const useDeleteStaffEducation = () => {
   const queryClient = useQueryClient();
@@ -89,15 +113,7 @@ export const useDeleteStaffEducation = () => {
   return useMutation({
     mutationFn: (id: number) => staffEducationService.delete(id),
     onSuccess: () => {
-      // Invalidate all lists
       queryClient.invalidateQueries({ queryKey: staffEducationKeys.lists() });
     },
   });
-};
-
-/**
- * Helper to get certificate viewing URL with full API base URL
- */
-export const getCertificateViewUrl = (id: number): string => {
-  return staffEducationService.getCertificateUrl(id);
 };

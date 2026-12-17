@@ -270,8 +270,9 @@ class StaffDocumentControllerTest extends TestCase
         $response = $this->get("/api/v1/staff-documents/{$document->id}/view");
 
         $response->assertStatus(200)
-            ->assertHeader('Content-Type', 'application/pdf')
-            ->assertHeader('Content-Disposition', 'inline; filename="'.$document->document_name.'"');
+            ->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringStartsWith('inline;', (string) $response->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('.pdf', (string) $response->headers->get('Content-Disposition'));
     }
 
     public function test_staff_cannot_view_others_document(): void
@@ -386,5 +387,47 @@ class StaffDocumentControllerTest extends TestCase
 
         $response->assertStatus(200)
             ->assertJsonStructure(['data']);
+    }
+
+    public function test_index_filters_by_staff_location_expiry_and_staff_name(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user);
+        Gate::define('staff-document.view', fn () => true);
+
+        $state = \App\Models\State::factory()->create();
+        $statePosted = Staff::factory()->create([
+            'surname' => 'Okonkwo',
+            'posting_category' => 'state',
+            'posting_state_id' => $state->id,
+        ]);
+        $hqPosted = Staff::factory()->create([
+            'surname' => 'Balogun',
+            'posting_category' => 'headquarters',
+            'posting_state_id' => null,
+        ]);
+
+        $stateDoc = StaffDocument::factory()->create([
+            'service_no' => $statePosted->service_no,
+            'expires_at' => '2027-03-10',
+        ]);
+        $hqDoc = StaffDocument::factory()->create([
+            'service_no' => $hqPosted->service_no,
+            'expires_at' => '2028-06-01',
+        ]);
+
+        $ids = fn (string $query) => collect($this->getJson("/api/v1/staff-documents?{$query}")->assertOk()->json('data.data'))
+            ->pluck('id')
+            ->sort()
+            ->values()
+            ->all();
+
+        $this->assertSame([$stateDoc->id], $ids('posting_category=state'));
+        $this->assertSame([$stateDoc->id], $ids("posting_state_id={$state->id}"));
+        $this->assertSame([$hqDoc->id], $ids('posting_category=headquarters'));
+        $this->assertSame([$hqDoc->id], $ids('expires_at_from=2028-01-01'));
+        $this->assertSame([$stateDoc->id], $ids('expires_at_to=2027-12-31'));
+        $this->assertSame([$stateDoc->id], $ids('search=Okonkwo'));
+        $this->assertSame([], $ids('search=NoSuchStaff'));
     }
 }

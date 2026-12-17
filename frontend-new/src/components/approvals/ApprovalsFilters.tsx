@@ -1,11 +1,12 @@
 import React from "react";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
+import { SearchField } from "@/components/ui/SearchField";
+import { FilterActions } from "@/components/ui/FilterActions";
+import { useDraftFilters } from "@/hooks/useDraftFilters";
 import {
   REQUEST_TYPES,
   type ChangeRequestFilters,
 } from "@/lib/api/change-requests";
-import { Search, Filter, X } from "lucide-react";
+import { Filter, X } from "lucide-react";
 
 // History tab statuses (excluding PENDING)
 const HISTORY_STATUSES = ["APPROVED", "REJECTED"] as const;
@@ -28,45 +29,46 @@ export const ApprovalsFilters: React.FC<ApprovalsFiltersProps> = ({
   const hasActiveFilters =
     filters.status || filters.type || filters.model_type || filters.search;
 
-  const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    onFiltersChange({ ...filters, search: e.target.value || undefined });
+  // Edits stay in a draft until the user clicks Search
+  const { draft, setDraft, submit, hasPendingChanges } = useDraftFilters(
+    filters,
+    onFiltersChange,
+  );
+
+  const handleSearch = (term: string) => {
+    setDraft((prev) => ({ ...prev, search: term || undefined }));
   };
 
   const handleStatusChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    onFiltersChange({
-      ...filters,
-      status: e.target.value || undefined,
-    });
+    setDraft((prev) => ({ ...prev, status: e.target.value || undefined }));
   };
 
   const handleTypeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    onFiltersChange({
-      ...filters,
-      type: e.target.value || undefined,
-    });
+    setDraft((prev) => ({ ...prev, type: e.target.value || undefined }));
   };
 
   return (
     <div className="p-4 bg-white border rounded-lg shadow-sm border-slate-200">
+      <form onSubmit={submit}>
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end">
         {/* Search */}
-        <div className="flex-1 min-w-0 lg:max-w-xs">
-          <Input
-            placeholder="Search by service number..."
-            value={filters.search || ""}
-            onChange={handleSearchChange}
-            icon={<Search className="w-4 h-4" />}
-          />
-        </div>
+        <SearchField
+          id="approvals-search"
+          className="flex-1 min-w-0 lg:max-w-xl"
+          inputClassName="h-10"
+          value={draft.search}
+          onChange={handleSearch}
+          placeholder="Search by name, service no, email..."
+        />
 
         {/* Status filter - only show on history tab */}
         {activeTab === "history" && (
           <div className="w-full lg:w-40">
-            <label className="block mb-1.5 text-sm font-medium text-slate-700">
+            <label className="block mb-1 text-sm font-medium text-slate-700">
               Status
             </label>
             <select
-              value={filters.status || ""}
+              value={draft.status || ""}
               onChange={handleStatusChange}
               className="w-full h-10 px-3 text-sm bg-white border rounded-md border-slate-300 focus:outline-none focus:ring-2 focus:ring-ncos-green-500 focus:border-transparent"
             >
@@ -83,11 +85,11 @@ export const ApprovalsFilters: React.FC<ApprovalsFiltersProps> = ({
         {/* Type filter - only show on pending tab */}
         {activeTab === "pending" && (
           <div className="w-full lg:w-40">
-            <label className="block mb-1.5 text-sm font-medium text-slate-700">
+            <label className="block mb-1 text-sm font-medium text-slate-700">
               Type
             </label>
             <select
-              value={filters.type || ""}
+              value={draft.type || ""}
               onChange={handleTypeChange}
               className="w-full h-10 px-3 text-sm bg-white border rounded-md border-slate-300 focus:outline-none focus:ring-2 focus:ring-ncos-green-500 focus:border-transparent"
             >
@@ -100,20 +102,14 @@ export const ApprovalsFilters: React.FC<ApprovalsFiltersProps> = ({
             </select>
           </div>
         )}
-
-        {/* Clear filters button */}
-        {hasActiveFilters && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onClear}
-            className="flex items-center gap-1.5"
-          >
-            <X className="w-4 h-4" />
-            Clear
-          </Button>
-        )}
       </div>
+
+      <FilterActions
+        showReset={!!hasActiveFilters}
+        onReset={onClear}
+        hasPendingChanges={hasPendingChanges}
+      />
+      </form>
 
       {/* Active filters pills */}
       {hasActiveFilters && (

@@ -1,49 +1,47 @@
-import React, { useState, useMemo } from "react";
+import React, { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import {
-  Users,
-  UserCheck,
-  GraduationCap,
+  AlertTriangle,
+  BarChart3,
   Building2,
-  Filter,
-  X,
-  RefreshCw,
-  ChevronDown,
-  FilterX,
   Clock,
   FileCheck,
+  Filter,
+  FilterX,
+  GraduationCap,
   MapPin,
-  BarChart3,
+  RefreshCw,
+  UserCheck,
+  Users,
 } from "lucide-react";
+import { PostingFilterFields } from "@/components/staff/PostingFilterFields";
+import { FilterActions } from "@/components/ui/FilterActions";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useDraftFilters } from "@/hooks/useDraftFilters";
+import { getErrorMessage, getErrorStatus } from "@/lib/api/errors";
+import type { PostingFilterValue } from "@/lib/helpers/postingLocation";
 import {
   StatCard,
   PieChartCard,
   BarChartCard,
   TrendChart,
-  LazyStatSection,
+  ChartSkeleton,
+  StatCardsGridSkeleton,
   StatisticsPageSkeleton,
+  FilterSelect,
 } from "@/components/statistics";
 import {
-  useAllStatistics,
-  useAppointmentTrends,
   useGenericData,
-  useAgeGroupsStats,
-  usePrisonStats,
-  useLgaStats,
-  useRetirementEligibilityStats,
-  usePromotionEligibilityStats,
-  useDocumentVerificationStats,
-  useDocumentExpiryStats,
-  usePresentCommandStats,
-  useInitialCommandStats,
-  useInitialRankStats,
-  useZoneStats,
+  useStatisticsSection,
+  statisticsQueryKeys,
   CHART_COLORS,
+  type StatItem,
   type StatisticsFilters,
+  type StatisticsSection,
 } from "@/lib/api/statistics";
 
-// Age range options for filter
 const AGE_RANGES = [
   { value: "under-18", label: "Under 18" },
   { value: "18-24", label: "18-24" },
@@ -54,196 +52,312 @@ const AGE_RANGES = [
   { value: "60+", label: "60+" },
 ];
 
-// Year range for filters
+const FIRST_YEAR = 1960;
 const currentYear = new Date().getFullYear();
 const YEARS = Array.from(
-  { length: currentYear - 1960 + 1 },
-  (_, i) => 1960 + i,
+  { length: currentYear - FIRST_YEAR + 1 },
+  (_, i) => FIRST_YEAR + i,
+);
+
+const TABS: { value: StatisticsSection; label: string; icon: typeof Users }[] =
+  [
+    { value: "overview", label: "Overview", icon: BarChart3 },
+    { value: "demographics", label: "Demographics", icon: Users },
+    { value: "locations", label: "Locations", icon: MapPin },
+    { value: "ranks", label: "Ranks", icon: GraduationCap },
+    { value: "eligibility", label: "Eligibility", icon: Clock },
+    { value: "documents", label: "Documents", icon: FileCheck },
+  ];
+
+/** Filters kept in the URL, so a refresh or shared link keeps the view. */
+const STRING_FILTER_KEYS = [
+  "state_of_origin",
+  "posting_category",
+  "sex",
+  "present_rank",
+  "initial_rank",
+  "level",
+  "age_range",
+  "year_from",
+  "year_to",
+  "marital_status",
+] as const;
+
+const NUMERIC_FILTER_KEYS = [
+  "posting_state_id",
+  "zone_id",
+  "prison",
+  "training_institute_id",
+  "directorate_id",
+  "staff_status_id",
+  "work_distribution_id",
+] as const;
+
+const POSTING_KEYS = [
+  "posting_category",
+  "zone_id",
+  "posting_state_id",
+  "prison",
+  "training_institute_id",
+] as const;
+
+function filtersFromParams(params: URLSearchParams): StatisticsFilters {
+  const filters: Record<string, string | number> = {};
+  for (const key of STRING_FILTER_KEYS) {
+    const value = params.get(key);
+    if (value) filters[key] = value;
+  }
+  for (const key of NUMERIC_FILTER_KEYS) {
+    const value = Number(params.get(key));
+    if (Number.isFinite(value) && value > 0) filters[key] = value;
+  }
+  return filters as StatisticsFilters;
+}
+
+function isTab(value: string | null): value is StatisticsSection {
+  return TABS.some((tab) => tab.value === value);
+}
+
+function statisticsErrorMessage(error: unknown): string {
+  if (getErrorStatus(error) === 403) {
+    return "You don't have access to these statistics.";
+  }
+  if (getErrorStatus(error) === 0) {
+    return "The server could not be reached. Check your connection and try again.";
+  }
+  return getErrorMessage(error, "These statistics could not be loaded.");
+}
+
+const ErrorPanel: React.FC<{
+  error: unknown;
+  onRetry: () => void;
+  title?: string;
+}> = ({ error, onRetry, title = "Statistics could not be loaded." }) => (
+  <div
+    role="alert"
+    className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-700 sm:flex-row sm:items-center sm:justify-between"
+  >
+    <div className="flex items-start gap-3">
+      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+      <div>
+        <p className="font-semibold">{title}</p>
+        <p className="mt-0.5">{statisticsErrorMessage(error)}</p>
+      </div>
+    </div>
+    {/* Retrying can't fix missing access or invalid filters */}
+    {![403, 422].includes(getErrorStatus(error) ?? 0) && (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={onRetry}
+        className="border-red-300 bg-white text-red-700 hover:bg-red-100"
+      >
+        <RefreshCw className="mr-1.5 h-4 w-4" />
+        Try again
+      </Button>
+    )}
+  </div>
+);
+
+/**
+ * Renders a tab's charts once its data is there, an error with Retry if the
+ * request failed, and a skeleton while the first request runs.
+ */
+function SectionBody<T>({
+  query,
+  skeleton,
+  children,
+}: {
+  query: {
+    data: T | undefined;
+    isError: boolean;
+    error: unknown;
+    refetch: () => unknown;
+  };
+  skeleton: React.ReactNode;
+  children: (data: T) => React.ReactNode;
+}) {
+  return (
+    <>
+      {query.isError && (
+        <ErrorPanel error={query.error} onRetry={() => query.refetch()} />
+      )}
+      {query.data !== undefined
+        ? children(query.data)
+        : !query.isError && skeleton}
+    </>
+  );
+}
+
+const SummaryCards: React.FC<{ items: StatItem[]; of: string }> = ({
+  items,
+  of,
+}) => (
+  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    {items.map((item) => (
+      <div
+        key={item.label}
+        className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200"
+      >
+        <p className="text-sm text-slate-500">{item.label}</p>
+        <p className="mt-1 text-2xl font-bold text-slate-900">
+          {item.count.toLocaleString()}
+        </p>
+        <p className="text-xs text-slate-400">
+          {item.percentage.toFixed(1)}% of {of}
+        </p>
+      </div>
+    ))}
+  </div>
+);
+
+const twoChartSkeleton = (
+  <div className="grid gap-6 lg:grid-cols-2">
+    <ChartSkeleton type="bar" />
+    <ChartSkeleton type="bar" />
+  </div>
 );
 
 const Statistics: React.FC = () => {
-  // Filter state
-  const [filters, setFilters] = useState<StatisticsFilters>({});
+  const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [showFilters, setShowFilters] = useState(false);
-  const [activeTab, setActiveTab] = useState("overview");
 
-  // Track which lazy sections have been triggered
-  const [visibleSections, setVisibleSections] = useState<Set<string>>(
-    new Set(),
+  const paramsKey = searchParams.toString();
+  const filters = useMemo(
+    () => filtersFromParams(new URLSearchParams(paramsKey)),
+    [paramsKey],
   );
+  const tabParam = searchParams.get("tab");
+  const activeTab: StatisticsSection = isTab(tabParam) ? tabParam : "overview";
 
-  const markSectionVisible = (section: string) => {
-    setVisibleSections((prev) => new Set([...prev, section]));
+  const updateParams = (
+    nextFilters: StatisticsFilters,
+    tab: StatisticsSection,
+  ) => {
+    const params = new URLSearchParams();
+    Object.entries(nextFilters).forEach(([key, value]) => {
+      if (value !== undefined && value !== "") params.set(key, String(value));
+    });
+    if (tab !== "overview") params.set("tab", tab);
+    setSearchParams(params);
   };
 
-  // Core API queries (always loaded)
+  const setFilters = (next: StatisticsFilters) => updateParams(next, activeTab);
+  const setActiveTab = (tab: string) =>
+    updateParams(filters, isTab(tab) ? tab : "overview");
+
+  // The overview always loads; every other tab loads when it is opened.
+  const overview = useStatisticsSection("overview", filters);
+  const demographics = useStatisticsSection(
+    "demographics",
+    filters,
+    activeTab === "demographics",
+  );
+  const locations = useStatisticsSection(
+    "locations",
+    filters,
+    activeTab === "locations",
+  );
+  const ranks = useStatisticsSection("ranks", filters, activeTab === "ranks");
+  const eligibility = useStatisticsSection(
+    "eligibility",
+    filters,
+    activeTab === "eligibility",
+  );
+  const documents = useStatisticsSection(
+    "documents",
+    filters,
+    activeTab === "documents",
+  );
+
+  const genericData = useGenericData();
+  const lookups = genericData.data;
+
+  const sectionKey = [...statisticsQueryKeys.all, "section"];
+  const isFetching = useIsFetching({ queryKey: sectionKey }) > 0;
+  const refreshAll = () =>
+    queryClient.invalidateQueries({ queryKey: sectionKey });
+
+  // Filter edits stay in a draft until the user clicks Search
   const {
-    data: allStats,
-    isLoading: isLoadingStats,
-    refetch: refetchStats,
-  } = useAllStatistics(filters);
+    draft,
+    setDraft,
+    submit: applyFilters,
+    hasPendingChanges,
+  } = useDraftFilters(filters, setFilters);
 
-  const { data: appointmentTrends, isLoading: isLoadingTrends } =
-    useAppointmentTrends(filters);
-
-  const { data: genericData, isLoading: isLoadingGenericData } =
-    useGenericData();
-
-  // Lazy-loaded queries - only fetch when section becomes visible
-  const { data: ageGroupsData, isLoading: isLoadingAgeGroups } =
-    useAgeGroupsStats(filters, visibleSections.has("demographics"));
-
-  const { data: retirementData, isLoading: isLoadingRetirement } =
-    useRetirementEligibilityStats(filters, visibleSections.has("eligibility"));
-
-  const { data: promotionData, isLoading: isLoadingPromotion } =
-    usePromotionEligibilityStats(filters, visibleSections.has("eligibility"));
-
-  const { data: prisonData, isLoading: isLoadingPrison } = usePrisonStats(
-    filters,
-    visibleSections.has("locations"),
-  );
-
-  const { data: lgaData, isLoading: isLoadingLga } = useLgaStats(
-    filters,
-    visibleSections.has("locations"),
-  );
-
-  const { data: zoneData, isLoading: isLoadingZone } = useZoneStats(
-    filters,
-    visibleSections.has("locations"),
-  );
-
-  const { data: presentCommandData, isLoading: isLoadingPresentCommand } =
-    usePresentCommandStats(filters, visibleSections.has("commands"));
-
-  const { data: initialCommandData, isLoading: isLoadingInitialCommand } =
-    useInitialCommandStats(filters, visibleSections.has("commands"));
-
-  const { data: initialRankData, isLoading: isLoadingInitialRank } =
-    useInitialRankStats(filters, visibleSections.has("ranks"));
-
-  const {
-    data: documentVerificationData,
-    isLoading: isLoadingDocVerification,
-  } = useDocumentVerificationStats(filters, visibleSections.has("documents"));
-
-  const { data: documentExpiryData, isLoading: isLoadingDocExpiry } =
-    useDocumentExpiryStats(filters, visibleSections.has("documents"));
-
-  // Handle filter changes
-  const handleFilterChange = (key: keyof StatisticsFilters, value: string) => {
-    setFilters((prev) => ({
-      ...prev,
-      [key]: value || undefined,
-    }));
+  const setDraftValue = (key: keyof StatisticsFilters, value: string) => {
+    setDraft((prev) => ({ ...prev, [key]: value || undefined }));
   };
 
-  const handleNumericFilterChange = (
-    key:
-      | "directorate_id"
-      | "staff_status_id"
-      | "work_distribution_id"
-      | "training_institute_id"
-      | "prison",
+  const setDraftNumber = (
+    key: "directorate_id" | "staff_status_id" | "work_distribution_id",
     raw: string,
   ) => {
-    setFilters((prev) => ({
+    setDraft((prev) => ({ ...prev, [key]: raw ? Number(raw) : undefined }));
+  };
+
+  const postingValue: PostingFilterValue = {
+    posting_category: draft.posting_category,
+    zone_id: draft.zone_id,
+    posting_state_id: draft.posting_state_id,
+    prison: draft.prison,
+    training_institute_id: draft.training_institute_id,
+  };
+
+  const handlePostingChange = (next: PostingFilterValue) => {
+    setDraft((prev) => ({
       ...prev,
-      [key]: raw ? Number(raw) : undefined,
+      posting_category: undefined,
+      zone_id: undefined,
+      posting_state_id: undefined,
+      prison: undefined,
+      training_institute_id: undefined,
+      ...next,
     }));
   };
 
-  // Cascading filter handlers
-  const handleZoneChange = (value: string) => {
-    setFilters((prev) => {
-      const newFilters = { ...prev, zone_id: value || undefined };
-      if (prev.zone_id !== value) {
-        newFilters.state_of_origin = undefined;
-        newFilters.assigned_state = undefined;
-        newFilters.prison = undefined;
-      }
-      return newFilters;
-    });
-  };
+  const yearFrom = draft.year_from ? Number(draft.year_from) : undefined;
+  const yearTo = draft.year_to ? Number(draft.year_to) : undefined;
+  const yearRangeError =
+    yearFrom !== undefined && yearTo !== undefined && yearTo < yearFrom
+      ? "Year To must be the same as or after Year From."
+      : undefined;
 
-  const handleAssignedStateChange = (value: string) => {
-    setFilters((prev) => {
-      const next: StatisticsFilters = {
-        ...prev,
-        assigned_state: value ? Number(value) : undefined,
-      };
-      if (prev.assigned_state !== next.assigned_state) {
-        next.prison = undefined;
-      }
-      return next;
-    });
-  };
-
-  const clearFilters = () => {
-    setFilters({});
-  };
-
-  // Filter states based on selected zone
-  const filteredStates = useMemo(() => {
-    const states = genericData?.states;
-    if (!states) return [];
-    if (!filters.zone_id) return states;
-    return states.filter((state) => state.zone_id === Number(filters.zone_id));
-  }, [genericData, filters.zone_id]);
-
-  // Filter locations (prisons) by zone and assigned state — aligned with staff directory filters
-  const filteredPrisons = useMemo(() => {
-    const prisons = genericData?.prisons;
-    const states = genericData?.states;
-    if (!prisons) return [];
-    let filtered = prisons;
-    if (filters.zone_id && states) {
-      const statesInZone = states.filter(
-        (state) => state.zone_id === Number(filters.zone_id),
-      );
-      const stateIdsInZone = statesInZone.map((s) => s.id);
-      filtered = filtered.filter((prison) =>
-        stateIdsInZone.includes(prison.state_id),
-      );
+  const handleSubmit = (event: React.FormEvent) => {
+    if (yearRangeError) {
+      event.preventDefault();
+      return;
     }
-    if (filters.assigned_state != null) {
-      const selectedStateId = Number(filters.assigned_state);
-      filtered = filtered.filter(
-        (prison) => prison.state_id === selectedStateId,
-      );
-    }
-    return filtered;
-  }, [genericData, filters.zone_id, filters.assigned_state]);
+    applyFilters(event);
+  };
 
+  // A posting choice is one filter, however many of its fields are set.
   const activeFilterCount = useMemo(() => {
-    return Object.values(filters).filter((v) => v !== undefined && v !== "")
-      .length;
+    const entries = Object.entries(filters).filter(
+      ([, value]) => value !== undefined && value !== "",
+    );
+    const postingSet = entries.some(([key]) =>
+      (POSTING_KEYS as readonly string[]).includes(key),
+    );
+    const others = entries.filter(
+      ([key]) => !(POSTING_KEYS as readonly string[]).includes(key),
+    ).length;
+    return others + (postingSet ? 1 : 0);
   }, [filters]);
 
-  const isLoading = isLoadingStats || isLoadingTrends || isLoadingGenericData;
-  const overview = allStats?.overview;
+  const selectClassName =
+    "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500 disabled:cursor-not-allowed disabled:opacity-50";
 
-  if ((isLoading && !allStats) || !genericData) {
-    return (
-      <div className="min-h-screen bg-linear-to-br from-slate-50 via-white to-slate-50 p-4 sm:p-6 lg:p-8">
-        <div className="mx-auto max-w-7xl">
-          <div className="mb-8">
-            <h1 className="text-3xl font-bold text-slate-900">Statistics</h1>
-            <p className="mt-1 text-slate-500">
-              Loading workforce analytics...
-            </p>
-          </div>
-          <StatisticsPageSkeleton />
-        </div>
-      </div>
-    );
-  }
+  const overviewData = overview.data;
+  const stats = overviewData?.overview;
 
   return (
     <div>
       {/* Header */}
-      <div className="border border-slate-200 bg-white/80 backdrop-blur-sm sticky top-0 z-10 rounded-2xl">
+      <div className="sticky top-0 z-10 rounded-2xl border border-slate-200 bg-white/80 backdrop-blur-sm">
         <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6 lg:px-8">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -252,7 +366,7 @@ const Statistics: React.FC = () => {
               </h1>
               <p className="mt-1 text-sm text-slate-500">
                 Comprehensive analytics and insights
-                {overview?.filters_applied && (
+                {stats?.filters_applied && (
                   <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
                     Filtered view
                   </span>
@@ -267,21 +381,25 @@ const Statistics: React.FC = () => {
                 }
                 size="sm"
                 onClick={() => setShowFilters(!showFilters)}
+                aria-expanded={showFilters}
+                aria-controls="statistics-filters"
                 className={`relative ${
                   activeFilterCount > 0
                     ? "border-ncos-green-500 text-ncos-green-700"
                     : ""
                 }`}
-                title={showFilters ? "Hide Filters" : "Show Filters"}
               >
                 {showFilters ? (
-                  <FilterX className="mr-1.5 w-4 h-4 text-red-700" />
+                  <FilterX className="mr-1.5 h-4 w-4 text-red-700" />
                 ) : (
                   <Filter className="mr-1.5 h-4 w-4" />
                 )}
-                Filters
+                {showFilters ? "Hide Filters" : "Filters"}
                 {activeFilterCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-ncos-green-600 text-[10px] font-bold text-white">
+                  <span
+                    className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-ncos-green-600 text-[10px] font-bold text-white"
+                    aria-label={`${activeFilterCount} filters applied`}
+                  >
                     {activeFilterCount}
                   </span>
                 )}
@@ -290,886 +408,543 @@ const Statistics: React.FC = () => {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => refetchStats()}
-                disabled={isLoading}
+                onClick={refreshAll}
+                disabled={isFetching}
               >
                 <RefreshCw
-                  className={`mr-1.5 h-4 w-4 ${isLoading ? "animate-spin" : ""}`}
+                  className={`mr-1.5 h-4 w-4 ${isFetching ? "animate-spin" : ""}`}
                 />
-                Refresh
+                {isFetching ? "Refreshing" : "Refresh"}
               </Button>
             </div>
           </div>
 
           {/* Filters Panel */}
           {showFilters && (
-            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-medium text-slate-700">
-                  Filter Statistics
-                </h3>
-                {activeFilterCount > 0 && (
-                  <button
-                    onClick={clearFilters}
-                    className="flex items-center gap-1 text-xs text-red-600 hover:text-red-700"
-                  >
-                    <X className="h-3 w-3" />
-                    Clear all
-                  </button>
-                )}
-              </div>
+            <div
+              id="statistics-filters"
+              className="mt-4 rounded-xl border border-slate-200 bg-slate-50/50 p-4"
+            >
+              <h3 className="mb-3 text-sm font-medium text-slate-700">
+                Filter Statistics
+              </h3>
 
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {/* Zone */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Zone
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.zone_id || ""}
-                      onChange={(e) => handleZoneChange(e.target.value)}
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">All Zones</option>
-                      {genericData?.zones.map((zone) => (
-                        <option key={zone.id} value={zone.id}>
-                          {zone.zone}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
+              {genericData.isError ? (
+                <ErrorPanel
+                  title="The filter options could not be loaded."
+                  error={genericData.error}
+                  onRetry={() => genericData.refetch()}
+                />
+              ) : !lookups ? (
+                <p className="text-sm text-slate-500">
+                  Loading filter options...
+                </p>
+              ) : (
+                <form onSubmit={handleSubmit} noValidate>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    <PostingFilterFields
+                      value={postingValue}
+                      onChange={handlePostingChange}
+                      genericData={lookups}
+                      selectClassName={selectClassName}
+                      labelClassName="mb-1.5 block text-xs font-medium text-slate-600"
+                    />
+                    <div className="col-span-full border-t border-slate-200" />
 
-                {/* State of Origin */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    State of Origin
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.state_of_origin || ""}
-                      onChange={(e) =>
-                        handleFilterChange("state_of_origin", e.target.value)
+                    <FilterSelect
+                      id="stat-state-of-origin"
+                      label="State of Origin"
+                      value={draft.state_of_origin}
+                      onChange={(v) => setDraftValue("state_of_origin", v)}
+                      placeholder="All States"
+                      options={lookups.states.map((state) => ({
+                        value: state.state,
+                        label: state.state,
+                      }))}
+                    />
+                    <FilterSelect
+                      id="stat-sex"
+                      label="Gender"
+                      value={draft.sex}
+                      onChange={(v) => setDraftValue("sex", v)}
+                      placeholder="All Genders"
+                      options={[
+                        { value: "Male", label: "Male" },
+                        { value: "Female", label: "Female" },
+                      ]}
+                    />
+                    <FilterSelect
+                      id="stat-marital-status"
+                      label="Marital Status"
+                      value={draft.marital_status}
+                      onChange={(v) => setDraftValue("marital_status", v)}
+                      placeholder="All Statuses"
+                      options={lookups.marital_statuses.map((status) => ({
+                        value: status.name,
+                        label: status.name,
+                      }))}
+                    />
+                    <FilterSelect
+                      id="stat-present-rank"
+                      label="Present Rank"
+                      value={draft.present_rank}
+                      onChange={(v) => setDraftValue("present_rank", v)}
+                      placeholder="All Ranks"
+                      options={lookups.rankings.map((rank) => ({
+                        value: rank.id,
+                        label: rank.title,
+                      }))}
+                    />
+                    <FilterSelect
+                      id="stat-initial-rank"
+                      label="Initial Rank"
+                      value={draft.initial_rank}
+                      onChange={(v) => setDraftValue("initial_rank", v)}
+                      placeholder="All Initial Ranks"
+                      options={lookups.rankings.map((rank) => ({
+                        value: rank.id,
+                        label: rank.title,
+                      }))}
+                    />
+                    <FilterSelect
+                      id="stat-level"
+                      label="Level"
+                      value={draft.level}
+                      onChange={(v) => setDraftValue("level", v)}
+                      placeholder="All Levels"
+                      options={lookups.levels.map((level) => ({
+                        value: level.level_number,
+                        label: level.level,
+                      }))}
+                    />
+                    <FilterSelect
+                      id="stat-age-range"
+                      label="Age Range"
+                      value={draft.age_range}
+                      onChange={(v) => setDraftValue("age_range", v)}
+                      placeholder="All Ages"
+                      options={AGE_RANGES}
+                    />
+                    <FilterSelect
+                      id="stat-directorate"
+                      label="Directorates"
+                      value={draft.directorate_id}
+                      onChange={(v) => setDraftNumber("directorate_id", v)}
+                      placeholder="All directorates"
+                      options={lookups.directorates.map((item) => ({
+                        value: item.id,
+                        label: item.name,
+                      }))}
+                    />
+                    <FilterSelect
+                      id="stat-staff-status"
+                      label="Statuses"
+                      value={draft.staff_status_id}
+                      onChange={(v) => setDraftNumber("staff_status_id", v)}
+                      placeholder="All statuses"
+                      options={lookups.statuses.map((item) => ({
+                        value: item.id,
+                        label: item.name,
+                      }))}
+                    />
+                    <FilterSelect
+                      id="stat-work-distribution"
+                      label="Work Distribution"
+                      value={draft.work_distribution_id}
+                      onChange={(v) =>
+                        setDraftNumber("work_distribution_id", v)
                       }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">
-                        {filters.zone_id ? "All States in Zone" : "All States"}
-                      </option>
-                      {filteredStates.map((state) => (
-                        <option key={state.id} value={state.state}>
-                          {state.state}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      placeholder="All Work Distributions"
+                      options={lookups.work_distributions.map((item) => ({
+                        value: item.id,
+                        label: item.name,
+                      }))}
+                    />
+                    <FilterSelect
+                      id="stat-year-from"
+                      label="Appointment Year From"
+                      value={draft.year_from}
+                      onChange={(v) => setDraftValue("year_from", v)}
+                      placeholder="Any Year"
+                      options={YEARS.filter(
+                        (year) => yearTo === undefined || year <= yearTo,
+                      ).map((year) => ({ value: year, label: String(year) }))}
+                    />
+                    <FilterSelect
+                      id="stat-year-to"
+                      label="Appointment Year To"
+                      value={draft.year_to}
+                      onChange={(v) => setDraftValue("year_to", v)}
+                      placeholder="Any Year"
+                      options={YEARS.filter(
+                        (year) => yearFrom === undefined || year >= yearFrom,
+                      ).map((year) => ({ value: year, label: String(year) }))}
+                      error={yearRangeError}
+                    />
                   </div>
-                </div>
-
-                {/* Assigned State */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Assigned State
-                    {filters.zone_id && (
-                      <span className="ml-1 font-normal text-slate-500">
-                        (filtered by zone)
-                      </span>
-                    )}
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={
-                        filters.assigned_state != null
-                          ? String(filters.assigned_state)
-                          : ""
-                      }
-                      onChange={(e) =>
-                        handleAssignedStateChange(e.target.value)
-                      }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">
-                        {filters.zone_id ? "All States in Zone" : "All States"}
-                      </option>
-                      {filteredStates.map((state) => (
-                        <option key={`assigned-${state.id}`} value={state.id}>
-                          {state.state}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-
-                {/* Gender */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Gender
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.sex || ""}
-                      onChange={(e) =>
-                        handleFilterChange("sex", e.target.value)
-                      }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">All Genders</option>
-                      <option value="Male">Male</option>
-                      <option value="Female">Female</option>
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-
-                {/* Marital Status */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Marital Status
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.marital_status || ""}
-                      onChange={(e) =>
-                        handleFilterChange("marital_status", e.target.value)
-                      }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">All Statuses</option>
-                      {genericData?.marital_statuses.map((status) => (
-                        <option key={status.id} value={status.name}>
-                          {status.name}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-
-                {/* Present Rank */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Present Rank
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.present_rank || ""}
-                      onChange={(e) =>
-                        handleFilterChange("present_rank", e.target.value)
-                      }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">All Ranks</option>
-                      {genericData?.rankings.map((rank) => (
-                        <option key={rank.id} value={rank.id}>
-                          {rank.title}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-
-                {/* Initial Rank */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Initial Rank
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.initial_rank || ""}
-                      onChange={(e) =>
-                        handleFilterChange("initial_rank", e.target.value)
-                      }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">All Initial Ranks</option>
-                      {genericData?.rankings.map((rank) => (
-                        <option key={rank.id} value={rank.id}>
-                          {rank.title}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-
-                {/* Level */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Level
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.level || ""}
-                      onChange={(e) =>
-                        handleFilterChange("level", e.target.value)
-                      }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">All Levels</option>
-                      {genericData?.levels.map((level) => (
-                        <option key={level.id} value={level.level_number}>
-                          {level.level}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-
-                {/* Assigned location (prison) */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Assigned Location
-                    {(filters.zone_id || filters.assigned_state) && (
-                      <span className="ml-1 font-normal text-slate-500">
-                        (filtered)
-                      </span>
-                    )}
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.prison != null ? String(filters.prison) : ""}
-                      onChange={(e) =>
-                        handleNumericFilterChange("prison", e.target.value)
-                      }
-                      disabled={!filters.assigned_state}
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <option value="">
-                        {filters.assigned_state
-                          ? "All locations in state"
-                          : "Select assigned state first"}
-                      </option>
-                      {filteredPrisons.map((prison) => (
-                        <option key={prison.id} value={prison.id}>
-                          {prison.prison_name}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-
-                {/* Age Range */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Age Range
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.age_range || ""}
-                      onChange={(e) =>
-                        handleFilterChange("age_range", e.target.value)
-                      }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">All Ages</option>
-                      {AGE_RANGES.map((range) => (
-                        <option key={range.value} value={range.value}>
-                          {range.label}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-
-                {/* Directorates */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Directorates
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.directorate_id ?? ""}
-                      onChange={(e) =>
-                        handleNumericFilterChange(
-                          "directorate_id",
-                          e.target.value,
-                        )
-                      }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">All directorates</option>
-                      {genericData?.directorates.map((directorate) => (
-                        <option key={directorate.id} value={directorate.id}>
-                          {directorate.name}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-
-                {/* Statuses (workflow / HR status) */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Statuses
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.staff_status_id ?? ""}
-                      onChange={(e) =>
-                        handleNumericFilterChange(
-                          "staff_status_id",
-                          e.target.value,
-                        )
-                      }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">All statuses</option>
-                      {genericData?.statuses.map((status) => (
-                        <option key={status.id} value={status.id}>
-                          {status.name}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-
-                {/* Work distribution */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Work Distribution
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.work_distribution_id ?? ""}
-                      onChange={(e) =>
-                        handleNumericFilterChange(
-                          "work_distribution_id",
-                          e.target.value,
-                        )
-                      }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">All Work Distributions</option>
-                      {genericData?.work_distributions.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-
-                {/* Training institutes */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Training Institutes
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.training_institute_id ?? ""}
-                      onChange={(e) =>
-                        handleNumericFilterChange(
-                          "training_institute_id",
-                          e.target.value,
-                        )
-                      }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">All Training Institutes</option>
-                      {genericData?.training_institutes.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-
-                {/* Year From */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Appointment Year From
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.year_from || ""}
-                      onChange={(e) =>
-                        handleFilterChange("year_from", e.target.value)
-                      }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">Any Year</option>
-                      {YEARS.map((year) => (
-                        <option key={year} value={year}>
-                          {year}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-
-                {/* Year To */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Appointment Year To
-                  </label>
-                  <div className="relative">
-                    <select
-                      value={filters.year_to || ""}
-                      onChange={(e) =>
-                        handleFilterChange("year_to", e.target.value)
-                      }
-                      className="w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-8 text-sm focus:border-ncos-green-500 focus:outline-none focus:ring-1 focus:ring-ncos-green-500"
-                    >
-                      <option value="">Any Year</option>
-                      {YEARS.map((year) => (
-                        <option key={year} value={year}>
-                          {year}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                </div>
-              </div>
+                  <FilterActions
+                    showReset={activeFilterCount > 0}
+                    onReset={() => setFilters({})}
+                    hasPendingChanges={hasPendingChanges}
+                    submitDisabled={Boolean(yearRangeError)}
+                  />
+                </form>
+              )}
             </div>
           )}
         </div>
       </div>
 
-      {/* Main Content with Tabs */}
-      <div className="mx-auto max-w-7xl mt-6">
-        {/* Overview Stats Cards - Always visible */}
-        <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <StatCard
-            title="Total Staff"
-            value={overview?.total_staff || 0}
-            subtitle="All registered personnel"
-            icon={Users}
-            color="emerald"
-            isLoading={isLoadingStats}
-          />
-          <StatCard
-            title="With Details"
-            value={overview?.staff_with_details || 0}
-            subtitle="Complete profiles"
-            icon={UserCheck}
-            color="blue"
-            isLoading={isLoadingStats}
-          />
-          <StatCard
-            title="Education Records"
-            value={overview?.education_records || 0}
-            subtitle="Qualifications tracked"
-            icon={GraduationCap}
-            color="violet"
-            isLoading={isLoadingStats}
-          />
-          <StatCard
-            title="Departments"
-            value={allStats?.department?.length || 0}
-            subtitle="Unique departments"
-            icon={Building2}
-            color="amber"
-            isLoading={isLoadingStats}
-          />
-        </div>
-
-        {/* Tabbed Content */}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsList className="mb-6 grid w-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1 bg-slate-100 p-1 rounded-xl">
-            <TabsTrigger value="overview" className="text-xs sm:text-sm">
-              <BarChart3 className="mr-1.5 h-4 w-4 hidden sm:block" />
-              Overview
-            </TabsTrigger>
-            <TabsTrigger value="demographics" className="text-xs sm:text-sm">
-              <Users className="mr-1.5 h-4 w-4 hidden sm:block" />
-              Demographics
-            </TabsTrigger>
-            <TabsTrigger value="locations" className="text-xs sm:text-sm">
-              <MapPin className="mr-1.5 h-4 w-4 hidden sm:block" />
-              Locations
-            </TabsTrigger>
-            <TabsTrigger value="ranks" className="text-xs sm:text-sm">
-              <GraduationCap className="mr-1.5 h-4 w-4 hidden sm:block" />
-              Ranks
-            </TabsTrigger>
-            <TabsTrigger value="eligibility" className="text-xs sm:text-sm">
-              <Clock className="mr-1.5 h-4 w-4 hidden sm:block" />
-              Eligibility
-            </TabsTrigger>
-            <TabsTrigger value="documents" className="text-xs sm:text-sm">
-              <FileCheck className="mr-1.5 h-4 w-4 hidden sm:block" />
-              Documents
-            </TabsTrigger>
-          </TabsList>
-
-          {/* Overview Tab */}
-          <TabsContent value="overview" className="space-y-6">
-            {/* Gender & Marital Status Charts */}
-            <div className="grid gap-6 lg:grid-cols-2">
-              <PieChartCard
-                title="Gender Distribution"
-                subtitle="Staff breakdown by gender"
-                data={allStats?.gender || []}
-                colors={CHART_COLORS.gender}
-                isLoading={isLoadingStats}
-              />
-              <PieChartCard
-                title="Marital Status"
-                subtitle="Distribution by marital status"
-                data={allStats?.marital_status || []}
-                colors={CHART_COLORS.maritalStatus}
-                isLoading={isLoadingStats}
-              />
-            </div>
-
-            {/* Department & Status */}
-            <div className="grid gap-6 lg:grid-cols-2">
-              <BarChartCard
-                title="Department Distribution"
-                subtitle="Staff across departments"
-                data={allStats?.department || []}
-                colors={CHART_COLORS.rank}
-                isLoading={isLoadingStats}
-                maxItems={10}
-                height={350}
-              />
-              <PieChartCard
-                title="Staff Status"
-                subtitle="Active, retired, and other statuses"
-                data={allStats?.staff_status || []}
-                colors={CHART_COLORS.primary}
-                isLoading={isLoadingStats}
-                innerRadius={50}
-                outerRadius={85}
-              />
-            </div>
-
-            {/* Appointment Trends */}
-            <TrendChart
-              title="Appointment Trends"
-              subtitle="Staff appointments over time"
-              yearlyData={
-                appointmentTrends?.by_year ||
-                allStats?.appointment_by_year ||
-                []
-              }
-              monthlyData={
-                appointmentTrends?.by_month ||
-                allStats?.appointment_by_month ||
-                []
-              }
-              isLoading={isLoadingTrends && isLoadingStats}
-              height={380}
+      {/* Main content: dims while new filters load instead of blanking */}
+      <div
+        className={`mx-auto mt-6 max-w-7xl transition-opacity ${
+          isFetching && overviewData ? "opacity-60" : ""
+        }`}
+        aria-busy={isFetching}
+      >
+        {overview.isError && (
+          <div className="mb-6">
+            <ErrorPanel
+              error={overview.error}
+              onRetry={() => overview.refetch()}
             />
+          </div>
+        )}
 
-            {/* Appointment Summary */}
-            {appointmentTrends?.summary && (
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h3 className="mb-4 text-lg font-semibold text-slate-900">
-                  Appointment Summary
-                </h3>
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                  <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-                    <p className="text-sm text-slate-500">
-                      With Appointment Date
-                    </p>
-                    <p className="mt-1 text-2xl font-bold text-emerald-600">
-                      {appointmentTrends.summary.with_date.toLocaleString()}
-                    </p>
-                  </div>
-                  <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-                    <p className="text-sm text-slate-500">Without Date</p>
-                    <p className="mt-1 text-2xl font-bold text-amber-600">
-                      {appointmentTrends.summary.without_date.toLocaleString()}
-                    </p>
-                  </div>
-                  <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-                    <p className="text-sm text-slate-500">
-                      Earliest Appointment
-                    </p>
-                    <p className="mt-1 text-lg font-bold text-slate-900">
-                      {appointmentTrends.summary.earliest
-                        ? new Date(
-                            appointmentTrends.summary.earliest,
-                          ).toLocaleDateString()
-                        : "N/A"}
-                    </p>
-                  </div>
-                  <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-                    <p className="text-sm text-slate-500">Latest Appointment</p>
-                    <p className="mt-1 text-lg font-bold text-slate-900">
-                      {appointmentTrends.summary.latest
-                        ? new Date(
-                            appointmentTrends.summary.latest,
-                          ).toLocaleDateString()
-                        : "N/A"}
-                    </p>
-                  </div>
-                </div>
+        {!overviewData && !overview.isError ? (
+          <StatisticsPageSkeleton />
+        ) : (
+          <>
+            {overviewData ? (
+              <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <StatCard
+                  title="Total Staff"
+                  value={stats?.total_staff ?? 0}
+                  subtitle="All registered personnel"
+                  icon={Users}
+                  color="emerald"
+                />
+                <StatCard
+                  title="With Details"
+                  value={stats?.staff_with_details ?? 0}
+                  subtitle="Complete profiles"
+                  icon={UserCheck}
+                  color="blue"
+                />
+                <StatCard
+                  title="Education Records"
+                  value={stats?.education_records ?? 0}
+                  subtitle="Qualifications tracked"
+                  icon={GraduationCap}
+                  color="violet"
+                />
+                <StatCard
+                  title="Departments"
+                  value={overviewData.department.length}
+                  subtitle="Unique departments"
+                  icon={Building2}
+                  color="amber"
+                />
+              </div>
+            ) : (
+              <div className="mb-8">
+                <StatCardsGridSkeleton />
               </div>
             )}
-          </TabsContent>
 
-          {/* Demographics Tab */}
-          <TabsContent value="demographics" className="space-y-6">
-            <LazyStatSection
-              title="Age & Education Distribution"
-              onVisible={() => markSectionVisible("demographics")}
-              isLoading={isLoadingAgeGroups}
+            <Tabs
+              value={activeTab}
+              onValueChange={setActiveTab}
+              className="w-full"
             >
-              <div className="grid gap-6 lg:grid-cols-2">
-                <PieChartCard
-                  title="Age Distribution"
-                  subtitle="Staff by age groups"
-                  data={ageGroupsData || allStats?.age_groups || []}
-                  colors={CHART_COLORS.ageGroups}
-                  isLoading={isLoadingAgeGroups}
-                />
-                <BarChartCard
-                  title="Education Type"
-                  subtitle="Qualification distribution"
-                  data={allStats?.education_type || []}
-                  colors={CHART_COLORS.education}
-                  isLoading={isLoadingStats}
-                  layout="vertical"
-                  maxItems={8}
-                  height={300}
-                />
-              </div>
-            </LazyStatSection>
+              <TabsList className="mb-6 grid w-full grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 sm:grid-cols-3 lg:grid-cols-6">
+                {TABS.map(({ value, label, icon: Icon }) => (
+                  <TabsTrigger
+                    key={value}
+                    value={value}
+                    className="text-xs sm:text-sm"
+                  >
+                    <Icon className="mr-1.5 hidden h-4 w-4 sm:block" />
+                    {label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
 
-            <div className="grid gap-6 lg:grid-cols-2">
-              <BarChartCard
-                title="Grade Level"
-                subtitle="Staff by grade level"
-                data={allStats?.level || []}
-                colors={CHART_COLORS.primary}
-                isLoading={isLoadingStats}
-                layout="vertical"
-                maxItems={12}
-                height={300}
-              />
-              <PieChartCard
-                title="Gender Distribution"
-                subtitle="Staff breakdown by gender"
-                data={allStats?.gender || []}
-                colors={CHART_COLORS.gender}
-                isLoading={isLoadingStats}
-              />
-            </div>
-          </TabsContent>
+              <TabsContent value="overview" className="space-y-6">
+                {overviewData && (
+                  <>
+                    <div className="grid gap-6 lg:grid-cols-2">
+                      <PieChartCard
+                        title="Gender Distribution"
+                        subtitle="Staff breakdown by gender"
+                        data={overviewData.gender}
+                        colors={CHART_COLORS.gender}
+                      />
+                      <PieChartCard
+                        title="Marital Status"
+                        subtitle="Distribution by marital status"
+                        data={overviewData.marital_status}
+                        colors={CHART_COLORS.maritalStatus}
+                      />
+                    </div>
 
-          {/* Locations Tab */}
-          <TabsContent value="locations" className="space-y-6">
-            <LazyStatSection
-              title="Geographic Distribution"
-              onVisible={() => markSectionVisible("locations")}
-              isLoading={isLoadingPrison || isLoadingLga || isLoadingZone}
-            >
-              <div className="grid gap-6 lg:grid-cols-2">
-                <BarChartCard
-                  title="State of Origin"
-                  subtitle="Where staff come from"
-                  data={allStats?.state_of_origin || []}
-                  colors={CHART_COLORS.states}
-                  isLoading={isLoadingStats}
-                  maxItems={10}
-                  height={350}
-                />
-                <BarChartCard
-                  title="Assigned State"
-                  subtitle="Where staff are deployed"
-                  data={allStats?.assigned_state || []}
-                  colors={CHART_COLORS.states}
-                  isLoading={isLoadingStats}
-                  maxItems={10}
-                  height={350}
-                />
-              </div>
-            </LazyStatSection>
+                    <div className="grid gap-6 lg:grid-cols-2">
+                      <BarChartCard
+                        title="Department Distribution"
+                        subtitle="Staff across departments"
+                        data={overviewData.department}
+                        colors={CHART_COLORS.rank}
+                        maxItems={10}
+                        height={350}
+                      />
+                      <PieChartCard
+                        title="Staff Status"
+                        subtitle="Recorded HR statuses (suspension, study leave, retirement...)"
+                        data={overviewData.staff_status}
+                        colors={CHART_COLORS.primary}
+                        innerRadius={50}
+                        outerRadius={85}
+                      />
+                    </div>
 
-            <div className="grid gap-6 lg:grid-cols-2">
-              <BarChartCard
-                title="Zone Distribution"
-                subtitle="Staff by geopolitical zone"
-                data={zoneData || allStats?.zone || []}
-                colors={CHART_COLORS.states}
-                isLoading={isLoadingZone}
-                maxItems={8}
-                height={300}
-              />
-              <BarChartCard
-                title="Prison Distribution"
-                subtitle="Staff by prison assignment"
-                data={prisonData || allStats?.prison || []}
-                colors={CHART_COLORS.prison}
-                isLoading={isLoadingPrison}
-                maxItems={10}
-                height={300}
-              />
-            </div>
+                    <TrendChart
+                      title="Appointment Trends"
+                      subtitle="Staff appointments over time"
+                      yearlyData={overviewData.appointment_by_year}
+                      monthlyData={overviewData.appointment_by_month}
+                      height={380}
+                    />
 
-            <BarChartCard
-              title="LGA Distribution"
-              subtitle="Staff by Local Government Area"
-              data={lgaData || allStats?.lga || []}
-              colors={CHART_COLORS.lga}
-              isLoading={isLoadingLga}
-              maxItems={15}
-              height={400}
-            />
+                    <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                      <h3 className="mb-4 text-lg font-semibold text-slate-900">
+                        Appointment Summary
+                      </h3>
+                      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        {[
+                          {
+                            label: "With Appointment Date",
+                            value:
+                              overviewData.appointment_summary.with_date.toLocaleString(),
+                            className: "text-2xl text-emerald-600",
+                          },
+                          {
+                            label: "Without Date",
+                            value:
+                              overviewData.appointment_summary.without_date.toLocaleString(),
+                            className: "text-2xl text-amber-600",
+                          },
+                          {
+                            label: "Earliest Appointment",
+                            value: overviewData.appointment_summary.earliest
+                              ? new Date(
+                                  overviewData.appointment_summary.earliest,
+                                ).toLocaleDateString()
+                              : "N/A",
+                            className: "text-lg text-slate-900",
+                          },
+                          {
+                            label: "Latest Appointment",
+                            value: overviewData.appointment_summary.latest
+                              ? new Date(
+                                  overviewData.appointment_summary.latest,
+                                ).toLocaleDateString()
+                              : "N/A",
+                            className: "text-lg text-slate-900",
+                          },
+                        ].map((card) => (
+                          <div
+                            key={card.label}
+                            className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200"
+                          >
+                            <p className="text-sm text-slate-500">
+                              {card.label}
+                            </p>
+                            <p className={`mt-1 font-bold ${card.className}`}>
+                              {card.value}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </TabsContent>
 
-            <LazyStatSection
-              title="Command Distribution"
-              onVisible={() => markSectionVisible("commands")}
-              isLoading={isLoadingPresentCommand || isLoadingInitialCommand}
-            >
-              <div className="grid gap-6 lg:grid-cols-2">
-                <BarChartCard
-                  title="Present Command"
-                  subtitle="Current command/unit assignments"
-                  data={presentCommandData || []}
-                  colors={CHART_COLORS.states}
-                  isLoading={isLoadingPresentCommand}
-                  maxItems={10}
-                  height={350}
-                />
-                <BarChartCard
-                  title="Initial Command"
-                  subtitle="Original command/unit assignments"
-                  data={initialCommandData || []}
-                  colors={CHART_COLORS.states}
-                  isLoading={isLoadingInitialCommand}
-                  maxItems={10}
-                  height={350}
-                />
-              </div>
-            </LazyStatSection>
-          </TabsContent>
+              <TabsContent value="demographics" className="space-y-6">
+                <SectionBody query={demographics} skeleton={twoChartSkeleton}>
+                  {(data) => (
+                    <div className="grid gap-6 lg:grid-cols-2">
+                      <PieChartCard
+                        title="Age Distribution"
+                        subtitle="Staff by age groups"
+                        data={data.age_groups}
+                        colors={CHART_COLORS.ageGroups}
+                      />
+                      <BarChartCard
+                        title="Education Type"
+                        subtitle="Qualification distribution"
+                        data={data.education_type}
+                        colors={CHART_COLORS.education}
+                        layout="vertical"
+                        maxItems={8}
+                        height={300}
+                      />
+                      <BarChartCard
+                        title="Grade Level"
+                        subtitle="Staff by grade level"
+                        data={data.level}
+                        colors={CHART_COLORS.primary}
+                        layout="vertical"
+                        maxItems={12}
+                        height={300}
+                      />
+                    </div>
+                  )}
+                </SectionBody>
+              </TabsContent>
 
-          {/* Ranks Tab */}
-          <TabsContent value="ranks" className="space-y-6">
-            <BarChartCard
-              title="Present Rank Distribution"
-              subtitle="Staff count by current rank"
-              data={allStats?.present_rank || []}
-              colors={CHART_COLORS.rank}
-              isLoading={isLoadingStats}
-              maxItems={15}
-              height={400}
-            />
+              <TabsContent value="locations" className="space-y-6">
+                <SectionBody query={locations} skeleton={twoChartSkeleton}>
+                  {(data) => (
+                    <>
+                      <div className="grid gap-6 lg:grid-cols-2">
+                        <BarChartCard
+                          title="State of Origin"
+                          subtitle="Where staff come from"
+                          data={data.state_of_origin}
+                          colors={CHART_COLORS.states}
+                          maxItems={10}
+                          height={350}
+                        />
+                        <BarChartCard
+                          title="Posted To"
+                          subtitle="Headquarters, zonal, state, custodial and institute postings"
+                          data={data.posting_category}
+                          colors={CHART_COLORS.states}
+                          maxItems={10}
+                          height={350}
+                        />
+                        <BarChartCard
+                          title="Posting State"
+                          subtitle="State staff are currently posted to"
+                          data={data.posting_state}
+                          colors={CHART_COLORS.states}
+                          maxItems={10}
+                          height={350}
+                        />
+                        <BarChartCard
+                          title="Zone Distribution"
+                          subtitle="Staff by geopolitical zone"
+                          data={data.zone}
+                          colors={CHART_COLORS.states}
+                          maxItems={8}
+                          height={350}
+                        />
+                      </div>
+                      <div className="grid gap-6 lg:grid-cols-2">
+                        <BarChartCard
+                          title="Custodial Center Distribution"
+                          subtitle="Staff posted to each custodial center"
+                          data={data.prison}
+                          colors={CHART_COLORS.prison}
+                          maxItems={10}
+                          height={300}
+                        />
+                        <BarChartCard
+                          title="LGA Distribution"
+                          subtitle="Staff by Local Government Area"
+                          data={data.lga}
+                          colors={CHART_COLORS.lga}
+                          maxItems={10}
+                          height={300}
+                        />
+                      </div>
+                    </>
+                  )}
+                </SectionBody>
+              </TabsContent>
 
-            <LazyStatSection
-              title="Initial Rank Statistics"
-              onVisible={() => markSectionVisible("ranks")}
-              isLoading={isLoadingInitialRank}
-            >
-              <BarChartCard
-                title="Initial Rank Distribution"
-                subtitle="Staff by rank at appointment"
-                data={initialRankData || allStats?.initial_rank || []}
-                colors={CHART_COLORS.rank}
-                isLoading={isLoadingInitialRank}
-                maxItems={15}
-                height={400}
-              />
-            </LazyStatSection>
-          </TabsContent>
+              <TabsContent value="ranks" className="space-y-6">
+                <SectionBody query={ranks} skeleton={twoChartSkeleton}>
+                  {(data) => (
+                    <>
+                      <BarChartCard
+                        title="Present Rank Distribution"
+                        subtitle="Staff count by current rank"
+                        data={data.present_rank}
+                        colors={CHART_COLORS.rank}
+                        maxItems={15}
+                        height={400}
+                      />
+                      <BarChartCard
+                        title="Initial Rank Distribution"
+                        subtitle="Staff by rank at appointment"
+                        data={data.initial_rank}
+                        colors={CHART_COLORS.rank}
+                        maxItems={15}
+                        height={400}
+                      />
+                    </>
+                  )}
+                </SectionBody>
+              </TabsContent>
 
-          {/* Eligibility Tab */}
-          <TabsContent value="eligibility" className="space-y-6">
-            <LazyStatSection
-              title="Staff Eligibility Status"
-              onVisible={() => markSectionVisible("eligibility")}
-              isLoading={isLoadingRetirement || isLoadingPromotion}
-            >
-              <div className="grid gap-6 lg:grid-cols-2">
-                <PieChartCard
-                  title="Retirement Eligibility"
-                  subtitle="Staff retirement status (57+ years eligible)"
-                  data={
-                    retirementData || allStats?.retirement_eligibility || []
-                  }
-                  colors={CHART_COLORS.eligibility}
-                  isLoading={isLoadingRetirement}
-                />
-                <PieChartCard
-                  title="Promotion Eligibility"
-                  subtitle="Staff promotion status (3+ years in rank)"
-                  data={promotionData || allStats?.promotion_eligibility || []}
-                  colors={CHART_COLORS.eligibility}
-                  isLoading={isLoadingPromotion}
-                />
-              </div>
-            </LazyStatSection>
+              <TabsContent value="eligibility" className="space-y-6">
+                <SectionBody query={eligibility} skeleton={twoChartSkeleton}>
+                  {(data) => (
+                    <>
+                      <div className="grid gap-6 lg:grid-cols-2">
+                        <PieChartCard
+                          title="Retirement Eligibility"
+                          subtitle="By age: 57-58 eligible, 59+ due within a year"
+                          data={data.retirement_eligibility}
+                          colors={CHART_COLORS.eligibility}
+                        />
+                        <PieChartCard
+                          title="Promotion Eligibility"
+                          subtitle="By years in present rank (3+ eligible)"
+                          data={data.promotion_eligibility}
+                          colors={CHART_COLORS.eligibility}
+                        />
+                      </div>
+                      <SummaryCards
+                        items={data.retirement_eligibility}
+                        of="staff"
+                      />
+                    </>
+                  )}
+                </SectionBody>
+              </TabsContent>
 
-            {/* Summary Cards */}
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {retirementData?.map((item) => (
-                <div
-                  key={item.label}
-                  className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200"
-                >
-                  <p className="text-sm text-slate-500">{item.label}</p>
-                  <p className="mt-1 text-2xl font-bold text-slate-900">
-                    {item.count.toLocaleString()}
-                  </p>
-                  <p className="text-xs text-slate-400">
-                    {item.percentage.toFixed(1)}% of staff
-                  </p>
-                </div>
-              ))}
-            </div>
-          </TabsContent>
-
-          {/* Documents Tab */}
-          <TabsContent value="documents" className="space-y-6">
-            <LazyStatSection
-              title="Document Status"
-              onVisible={() => markSectionVisible("documents")}
-              isLoading={isLoadingDocVerification || isLoadingDocExpiry}
-            >
-              <div className="grid gap-6 lg:grid-cols-2">
-                <PieChartCard
-                  title="Document Verification"
-                  subtitle="Verification status of staff documents"
-                  data={documentVerificationData || []}
-                  colors={CHART_COLORS.documents}
-                  isLoading={isLoadingDocVerification}
-                />
-                <PieChartCard
-                  title="Document Expiry"
-                  subtitle="Expiry status of staff documents"
-                  data={documentExpiryData || []}
-                  colors={CHART_COLORS.documents}
-                  isLoading={isLoadingDocExpiry}
-                />
-              </div>
-            </LazyStatSection>
-
-            {/* Document Summary */}
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {documentVerificationData?.map((item) => (
-                <div
-                  key={item.label}
-                  className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200"
-                >
-                  <p className="text-sm text-slate-500">{item.label}</p>
-                  <p className="mt-1 text-2xl font-bold text-slate-900">
-                    {item.count.toLocaleString()}
-                  </p>
-                  <p className="text-xs text-slate-400">
-                    {item.percentage.toFixed(1)}% of documents
-                  </p>
-                </div>
-              ))}
-            </div>
-          </TabsContent>
-        </Tabs>
+              <TabsContent value="documents" className="space-y-6">
+                <SectionBody query={documents} skeleton={twoChartSkeleton}>
+                  {(data) => (
+                    <>
+                      <div className="grid gap-6 lg:grid-cols-2">
+                        <PieChartCard
+                          title="Document Verification"
+                          subtitle="Verification status of staff documents"
+                          data={data.document_verification}
+                          colors={CHART_COLORS.documents}
+                        />
+                        <PieChartCard
+                          title="Document Expiry"
+                          subtitle="Expiry status of staff documents"
+                          data={data.document_expiry}
+                          colors={CHART_COLORS.documents}
+                        />
+                      </div>
+                      <SummaryCards
+                        items={data.document_verification}
+                        of="documents"
+                      />
+                    </>
+                  )}
+                </SectionBody>
+              </TabsContent>
+            </Tabs>
+          </>
+        )}
       </div>
     </div>
   );

@@ -5,11 +5,11 @@ import { z } from "zod";
  * Used with Formik for form validation
  */
 
-// Slug pattern - lowercase letters, numbers, and hyphens
+// Slug pattern - lowercase letters, numbers, and hyphens (same as the backend)
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-// Create Role Schema
-export const createRoleSchema = z.object({
+// Role fields shared by the create and edit forms
+const roleFieldsSchema = z.object({
   name: z
     .string({ error: "Role name is required" })
     .min(1, "Role name is required")
@@ -19,10 +19,7 @@ export const createRoleSchema = z.object({
     .string({ error: "Slug is required" })
     .min(1, "Slug is required")
     .max(255, "Slug must be less than 255 characters")
-    .regex(
-      slugPattern,
-      "Slug must contain only lowercase letters, numbers, and hyphens",
-    ),
+    .regex(slugPattern, "Use lowercase letters, numbers and single hyphens only (for example finance-admin)"),
   prison_id: z.number().int().positive().nullable().optional(),
   state_id: z.number().int().positive().nullable().optional(),
   zone_id: z.number().int().positive().nullable().optional(),
@@ -30,10 +27,13 @@ export const createRoleSchema = z.object({
   permissions: z.array(z.number().int().positive()).optional().default([]),
 });
 
+// Create Role Schema
+export const createRoleSchema = roleFieldsSchema;
+
 export type CreateRoleFormData = z.infer<typeof createRoleSchema>;
 
 /** Edit role in UI: slug is immutable after create */
-export const editRoleFormSchema = createRoleSchema.omit({ slug: true });
+export const editRoleFormSchema = roleFieldsSchema.omit({ slug: true });
 
 export type EditRoleFormData = z.infer<typeof editRoleFormSchema>;
 
@@ -53,11 +53,9 @@ export const updateRoleSchema = z.object({
 
 export type UpdateRoleFormData = z.infer<typeof updateRoleSchema>;
 
-// Permission Sync Schema
+// Permission Sync Schema (an empty list removes every permission)
 export const syncPermissionsSchema = z.object({
-  permissions: z
-    .array(z.number().int().positive())
-    .min(0, "Permissions array is required"),
+  permissions: z.array(z.number().int().positive()),
 });
 
 export type SyncPermissionsFormData = z.infer<typeof syncPermissionsSchema>;

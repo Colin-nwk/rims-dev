@@ -16,7 +16,7 @@ class StaffResetPasswordRequest extends FormRequest
         return [
             'service_no' => 'required|string',
             'token' => 'required|string',
-            'password' => 'required|string|min:8|confirmed',
+            'password' => 'required|string|min:5|confirmed',
         ];
     }
 }
