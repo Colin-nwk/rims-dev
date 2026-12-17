@@ -1,5 +1,40 @@
 <?php
 
+$r2Disk = [
+    'driver' => 's3',
+    'key' => env('R2_ACCESS_KEY_ID'),
+    'secret' => env('R2_SECRET_ACCESS_KEY'),
+    'region' => 'auto',
+    'bucket' => env('R2_BUCKET'),
+    'endpoint' => env('R2_ENDPOINT'), // https://<account_id>.r2.cloudflarestorage.com
+    'url' => env('R2_URL'),
+    'use_path_style_endpoint' => true,
+    'throw' => false,
+    'report' => false,
+];
+
+$cdnDisk = [
+    'driver' => 's3',
+    'key' => env('CDN_ACCESS_KEY_ID'),
+    'secret' => env('CDN_SECRET_ACCESS_KEY'),
+    'region' => env('CDN_REGION', 'us-east-1'),
+    'bucket' => env('CDN_BUCKET'),
+    'endpoint' => env('CDN_ENDPOINT'), // https://s3.<domain> (ncos-cdn, self-hosted SeaweedFS)
+    'url' => env('CDN_URL'),
+    'use_path_style_endpoint' => true,
+    'throw' => false,
+    'report' => false,
+];
+
+$localPublicDisk = [
+    'driver' => 'local',
+    'root' => storage_path('app/public'),
+    'url' => env('APP_URL').'/storage',
+    'visibility' => 'public',
+    'throw' => false,
+    'report' => false,
+];
+
 return [
 
     /*
@@ -39,42 +74,22 @@ return [
         ],
 
         // Cloudflare R2 (S3-compatible). Used by the "public" disk when PUBLIC_DISK=r2.
-        'r2' => [
-            'driver' => 's3',
-            'key' => env('R2_ACCESS_KEY_ID'),
-            'secret' => env('R2_SECRET_ACCESS_KEY'),
-            'region' => 'auto',
-            'bucket' => env('R2_BUCKET'),
-            'endpoint' => env('R2_ENDPOINT'), // https://<account_id>.r2.cloudflarestorage.com
-            'url' => env('R2_URL'),
-            'use_path_style_endpoint' => true,
-            'throw' => false,
-            'report' => false,
-        ],
+        'r2' => $r2Disk,
+
+        // ncos-cdn: the Corrections self-hosted file store. Used by the "public" disk when PUBLIC_DISK=cdn.
+        'cdn' => $cdnDisk,
+
+        // Always the local storage/app/public folder, whatever PUBLIC_DISK says.
+        // Used to copy existing files to the CDN (php artisan files:copy-to-disk).
+        'public_local' => $localPublicDisk,
 
         // All app code reads/writes photos and documents through the "public" disk.
-        // Set PUBLIC_DISK=r2 (e.g. on Render) to store them in R2 instead of local disk.
-        'public' => env('PUBLIC_DISK', 'local') === 'r2'
-            ? [
-                'driver' => 's3',
-                'key' => env('R2_ACCESS_KEY_ID'),
-                'secret' => env('R2_SECRET_ACCESS_KEY'),
-                'region' => 'auto',
-                'bucket' => env('R2_BUCKET'),
-                'endpoint' => env('R2_ENDPOINT'),
-                'url' => env('R2_URL'),
-                'use_path_style_endpoint' => true,
-                'throw' => false,
-                'report' => false,
-            ]
-            : [
-                'driver' => 'local',
-                'root' => storage_path('app/public'),
-                'url' => env('APP_URL').'/storage',
-                'visibility' => 'public',
-                'throw' => false,
-                'report' => false,
-            ],
+        // PUBLIC_DISK=local (default), cdn (ncos-cdn) or r2 (Cloudflare R2).
+        'public' => match (env('PUBLIC_DISK', 'local')) {
+            'cdn' => $cdnDisk,
+            'r2' => $r2Disk,
+            default => $localPublicDisk,
+        },
 
         's3' => [
             'driver' => 's3',
