@@ -1,0 +1,31 @@
+# New RIMS API on the NCoS server (102.164.37.14), next to the old RIMS.
+# Run from this folder: docker compose up -d --build
+# Apache (Virtualmin site demo.rims.com.ng) serves the frontend and proxies /api to 127.0.0.1:8090.
+name: rims-v2
+
+services:
+  api:
+    build:
+      context: ../../backend
+    image: rims-v2-api:latest
+    restart: unless-stopped
+    ports:
+      # Only reachable from this server; Apache is the public entry point.
+      - "127.0.0.1:8090:80"
+    extra_hosts:
+      # The server's MariaDB, reached through the Docker gateway.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ${RIMS_V2_HOME:-/home/mount-point/rims-v2}/backend.env:/var/www/.env:ro
+      - ${RIMS_V2_HOME:-/home/mount-point/rims-v2}/storage:/var/www/storage
+      # Old RIMS files, read-only, for rims:import-legacy-files. Remove after cut-over.
+      - ${LEGACY_RIMS_DIR:-/home/mount-point/rims/public_html}:/legacy:ro
+    networks:
+      - rims-v2
+
+networks:
+  rims-v2:
+    ipam:
+      config:
+        # Fixed so the MariaDB grants can name it ('...'@'172.30.77.%').
+        - subnet: 172.30.77.0/24
