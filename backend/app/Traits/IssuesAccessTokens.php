@@ -32,6 +32,15 @@ trait IssuesAccessTokens
             return false;
         }
 
+        // Passwords carried over from the old RIMS are unsalted MD5 or SHA-256 hex digests.
+        // They are accepted once more and re-hashed with bcrypt by recordSuccessfulLogin().
+        if (preg_match('/^(?:[0-9a-f]{32}|[0-9a-f]{64})$/i', $storedHash)) {
+            Hash::check($password, self::$dummyPasswordHash ??= Hash::make('rims-dummy-password'));
+            $digest = hash(strlen($storedHash) === 32 ? 'md5' : 'sha256', $password);
+
+            return hash_equals(strtolower($storedHash), $digest);
+        }
+
         return Hash::check($password, $storedHash);
     }
 
