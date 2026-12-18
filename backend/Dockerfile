@@ -5,12 +5,16 @@ RUN apt-get update && apt-get install -y \
     git \
     curl \
     libpng-dev \
+    libjpeg62-turbo-dev \
+    libwebp-dev \
+    libfreetype6-dev \
     libonig-dev \
     libxml2-dev \
     libzip-dev \
     zip \
     unzip \
     nginx \
+    && docker-php-ext-configure gd --with-jpeg --with-webp --with-freetype \
     && docker-php-ext-install pdo_mysql mbstring exif pcntl bcmath gd zip opcache     && pecl install redis     && docker-php-ext-enable redis
 
 # Install Composer
@@ -32,6 +36,7 @@ RUN chown -R www-data:www-data /var/www \
 
 # Copy nginx configuration
 COPY docker/nginx.conf /etc/nginx/sites-available/default
+RUN mkdir -p /var/cache/nginx/photos && chown -R www-data:www-data /var/cache/nginx
 
 # PHP settings (OPcache, upload limits) and PHP-FPM pool sizing
 COPY docker/php/rims.ini /usr/local/etc/php/conf.d/zz-rims.ini

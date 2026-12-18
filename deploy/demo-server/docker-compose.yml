@@ -12,6 +12,9 @@ services:
     ports:
       # Only reachable from this server; Apache is the public entry point.
       - "127.0.0.1:8090:80"
+    environment:
+      # Read by docker/start.sh. 120 workers at ~60 MB each; MariaDB needs max_connections >= 300.
+      PHP_FPM_MAX_CHILDREN: ${PHP_FPM_MAX_CHILDREN:-120}
     extra_hosts:
       # The server's MariaDB, reached through the Docker gateway.
       - "host.docker.internal:host-gateway"
@@ -20,6 +23,16 @@ services:
       - ${RIMS_V2_HOME:-/home/mount-point/rims-v2}/storage:/var/www/storage
       # Old RIMS files, read-only, for rims:import-legacy-files. Remove after cut-over.
       - ${LEGACY_RIMS_DIR:-/home/mount-point/rims/public_html}:/legacy:ro
+    depends_on:
+      - redis
+    networks:
+      - rims-v2
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    # Cache and sessions only: nothing here needs to survive a restart.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "1gb", "--maxmemory-policy", "allkeys-lru"]
     networks:
       - rims-v2
 

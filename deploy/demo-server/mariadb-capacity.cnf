@@ -1,0 +1,11 @@
+# MariaDB settings for the new RIMS load (120 PHP workers + queue worker).
+# Copy to /etc/my.cnf.d/zz-rims-capacity.cnf on the server, then restart MariaDB.
+# The restart briefly stops the database for EVERY site on this server (old RIMS, CIMS,
+# Armory, Cases, NC, Swaptify): do it at a quiet hour. See README.md, "Capacity".
+[mysqld]
+# Default is 151. RIMS alone can open ~125; the other sites need their share.
+max_connections = 400
+thread_cache_size = 64
+# All databases on this server together are about 1.2 GB: keep them in memory.
+innodb_buffer_pool_size = 2G
+table_open_cache = 4000
