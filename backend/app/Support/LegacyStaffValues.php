@@ -120,6 +120,14 @@ class LegacyStaffValues
         return $number > 0 ? $number : null;
     }
 
+    /** A department as the owner's list names it; one that is not on the list is only trimmed. */
+    public static function department(mixed $value): ?string
+    {
+        $value = self::text($value);
+
+        return $value === null ? null : (LegacyDepartments::canonical($value) ?? $value);
+    }
+
     /**
      * Department spellings that differ only in case, spaces or punctuation ("GD", "G/D", "gd.")
      * share this key. Merges that need judgement ("General Duty" vs "GD") are left to people.

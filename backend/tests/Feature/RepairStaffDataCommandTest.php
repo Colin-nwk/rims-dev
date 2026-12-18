@@ -185,7 +185,7 @@ class RepairStaffDataCommandTest extends TestCase
         $this->assertSame($before, DB::table('staff_details')->get()->toJson());
     }
 
-    public function test_numeric_and_lettered_service_numbers_and_nco_ranks(): void
+    public function test_numeric_and_lettered_service_numbers_and_nco_spellings(): void
     {
         $this->staff('11222', 'M');
         $this->staff('10646b', 'F');
@@ -200,11 +200,35 @@ class RepairStaffDataCommandTest extends TestCase
 
         $this->assertSame('PR8022944', DB::table('staff')->where('service_no', '11222')->value('ippis'));
         $this->assertSame('PR8022945', DB::table('staff')->where('service_no', '10646b')->value('ippis'));
-        // NCO ranks may merge with each other, but never into the Service (NCoS).
-        $nco = DB::table('staff')->whereIn('service_no', ['N3', 'N4'])->pluck('department')->unique()->all();
-        $this->assertCount(1, $nco);
-        $this->assertNotSame('NCoS', $nco[0]);
-        // The two Service spellings end up as one (a tie picks the alphabetically first).
-        $this->assertCount(1, DB::table('staff')->whereIn('service_no', ['N1', 'N2'])->pluck('department')->unique()->all());
+        // The owner's list sends every NCoS / NCOS / NCO's spelling to "NCoS".
+        $this->assertSame(
+            ['NCoS', 'NCoS', 'NCoS', 'NCoS'],
+            DB::table('staff')->whereIn('service_no', ['N1', 'N2', 'N3', 'N4'])->orderBy('service_no')->pluck('department')->all(),
+        );
+    }
+
+    public function test_the_agreed_department_list_has_no_conflicts_and_renames_staff(): void
+    {
+        // Throws if a spelling is listed under two names.
+        $this->assertNotEmpty(\App\Support\LegacyDepartments::keys());
+
+        $cases = [
+            'Z1' => ['WORKS/LOGISTICS ', 'Works & Logistics'],
+            'Z2' => ['works', 'Works & Logistics'],
+            'Z3' => ["NCO's", 'NCoS'],
+            'Z4' => ['Nigeria correctional services', 'Nigerian Correctional Service'],
+            'Z5' => ['Veterinary', 'Veterinary Services'],
+            'Z6' => ['GD', 'GD'], // not on the list: left to the case/punctuation rule
+            'Z7' => ['Welfare unit', 'Welfare'],
+        ];
+        foreach ($cases as $no => [$from]) {
+            Staff::factory()->create(['service_no' => $no, 'department' => $from]);
+        }
+
+        $this->artisan('rims:repair-staff-data', ['--force' => true])->assertSuccessful();
+
+        foreach ($cases as $no => [, $to]) {
+            $this->assertSame($to, DB::table('staff')->where('service_no', $no)->value('department'), $no);
+        }
     }
 }

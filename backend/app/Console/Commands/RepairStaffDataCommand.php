@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Support\LegacyDepartments;
 use App\Support\LegacyStaffValues;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -17,8 +18,8 @@ use Illuminate\Support\Facades\Schema;
  *  3. staff.sex kept the old values (M, F, male…), so the Male / Female filter missed most staff.
  *  4. Empty values were copied as "0" (next of kin, addresses, ranks, level) and marital status
  *     kept mixed spellings.
- *  5. Department spellings that differ only in case or punctuation (GD, G/D, gd.) are merged
- *     into the most common one.
+ *  5. Departments are renamed by the owner's list (LegacyDepartments); any others that differ
+ *     only in case or punctuation (GD, G/D, gd.) are merged into the most common spelling.
  *  6. Qualification types are mapped onto the degree_types list the forms use.
  *
  * Safe to run again: values that already decrypt are left alone, and only changed rows are written.
@@ -51,6 +52,7 @@ class RepairStaffDataCommand extends Command
         $ippis = $this->fillStaffIppis($chunk, $dryRun);
         $gender = $this->normaliseGender($dryRun);
         $references = $this->clearZeroReferences($dryRun);
+        $renamed = $this->applyDepartmentList($dryRun);
         $departments = $this->mergeDepartmentSpellings($dryRun);
         $qualifications = $this->mapQualificationTypes($chunk, $dryRun);
 
@@ -69,7 +71,8 @@ class RepairStaffDataCommand extends Command
             ['Initial rank 0 set to NULL', $references['initial_rank']],
             ['Present rank 0 set to NULL', $references['present_rank']],
             ['Level 0 set to NULL', $references['level']],
-            ['Department rows respelled', $departments['rows']],
+            ['Department rows renamed by the agreed list', $renamed],
+            ['Other department rows respelled', $departments['rows']],
             ['Qualification types mapped', $qualifications],
         ]);
 
@@ -282,6 +285,22 @@ class RepairStaffDataCommand extends Command
         }
 
         return $counts;
+    }
+
+    /** Renames departments to the names on the agreed list (LegacyDepartments). */
+    private function applyDepartmentList(bool $dryRun): int
+    {
+        $rows = 0;
+        $this->exactSpellings('staff', 'department')->each(function ($row) use (&$rows, $dryRun) {
+            $canonical = LegacyDepartments::canonical($row->department);
+            if ($canonical === null || $canonical === $row->department) {
+                return;
+            }
+            $query = $this->exactly('staff', 'department', $row->department);
+            $rows += $dryRun ? (int) $row->total : $query->update(['department' => $canonical]);
+        });
+
+        return $rows;
     }
 
     /**

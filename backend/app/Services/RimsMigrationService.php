@@ -198,7 +198,7 @@ class RimsMigrationService
             'command_post_date' => $this->parseDate($oldStaffRecord->presentCommand_post_date),
             'state_of_origin' => $oldStaffRecord->stateOfOrigin,
             'lga' => $oldStaffRecord->lga,
-            'department' => LegacyStaffValues::text($oldStaffRecord->dept),
+            'department' => LegacyStaffValues::department($oldStaffRecord->dept),
             'file_no' => $oldStaffRecord->fileNo,
             'ippis' => $this->availableIppis($oldStaffRecord->ippis),
             'duty' => $oldStaffRecord->duty,
