@@ -97,16 +97,23 @@ export const StaffFilters: React.FC<StaffFiltersProps> = ({
             Status
           </label>
           <select
-            value={draft.staff_status_id ?? ""}
-            onChange={(e) =>
-              handleFilterChange(
-                "staff_status_id",
-                e.target.value ? Number(e.target.value) : "",
-              )
+            value={
+              draft.status === 1 ? "active" : (draft.staff_status_id ?? "")
             }
+            onChange={(e) => {
+              const value = e.target.value;
+              // "Active" counts like the dashboard (status = 1); the others are exit statuses.
+              setDraft((prev) => ({
+                ...prev,
+                status: value === "active" ? 1 : undefined,
+                staff_status_id:
+                  value && value !== "active" ? Number(value) : undefined,
+              }));
+            }}
             className="w-full px-3 py-2 text-sm transition-colors border rounded-lg border-slate-300 focus:ring-2 focus:ring-ncos-green-500 focus:border-ncos-green-500"
           >
             <option value="">All Statuses</option>
+            <option value="active">Active</option>
             {genericData?.statuses?.map((status) => (
               <option key={status.id} value={status.id}>
                 {status.name}

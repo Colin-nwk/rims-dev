@@ -125,9 +125,10 @@ export const routes = [
         path: ROUTES.PROFILE_EDIT,
         element: <EditStaffFormPage />,
       },
-      // Staff-only routes - admin users will be redirected to dashboard
+      // Staff-only routes. An admin opening a staff's "My change requests" link lands on
+      // Approvals, the admin view of the same requests.
       {
-        element: <StaffOnlyRoute />,
+        element: <StaffOnlyRoute redirectTo={ROUTES.APPROVALS} />,
         children: [
           {
             path: ROUTES.CHANGE_REQUESTS,

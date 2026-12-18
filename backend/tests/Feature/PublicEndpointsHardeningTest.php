@@ -47,12 +47,28 @@ class PublicEndpointsHardeningTest extends TestCase
     {
         $staff = Staff::factory()->create(['ippis' => 'SECRET-IPPIS', 'dob' => '1985-03-04']);
 
-        $response = $this->getJson("/api/v1/staff/id-card/{$staff->service_no}")->assertOk();
+        $code = Staff::idCardVerificationCode($staff->service_no);
+        $response = $this->getJson("/api/v1/staff/id-card/{$staff->service_no}?code={$code}")->assertOk();
 
         $response->assertJsonPath('data.service_no', $staff->service_no)
+            ->assertJsonMissingPath('data.verify_code')
             ->assertJsonMissingPath('data.ippis')
             ->assertJsonMissingPath('data.dob');
         $this->assertStringNotContainsString('SECRET-IPPIS', $response->getContent());
+    }
+
+    public function test_public_id_card_needs_the_code_from_the_printed_qr(): void
+    {
+        $staff = Staff::factory()->create();
+
+        // Without a code, or with a wrong one, a real number looks exactly like an unknown one.
+        $this->getJson("/api/v1/staff/id-card/{$staff->service_no}")
+            ->assertNotFound()->assertJsonPath('message', 'Staff not found.');
+        $this->getJson("/api/v1/staff/id-card/{$staff->service_no}?code=0000000000000000")
+            ->assertNotFound()->assertJsonPath('message', 'Staff not found.');
+        // A code for another number doesn't open this one.
+        $other = Staff::idCardVerificationCode('SOMEONE-ELSE');
+        $this->getJson("/api/v1/staff/id-card/{$staff->service_no}?code={$other}")->assertNotFound();
     }
 
     public function test_printable_id_card_includes_private_fields_for_authorised_users_only(): void
@@ -71,7 +87,8 @@ class PublicEndpointsHardeningTest extends TestCase
             ->getJson("/api/v1/staff/{$staff->service_no}/id-card")
             ->assertOk()
             ->assertJsonPath('data.ippis', 'PRINT-IPPIS')
-            ->assertJsonPath('data.dob', '1985-03-04');
+            ->assertJsonPath('data.dob', '1985-03-04')
+            ->assertJsonPath('data.verify_code', Staff::idCardVerificationCode($staff->service_no));
     }
 
     public function test_public_complaint_message_is_plain_text_and_response_hides_the_staff_record(): void

@@ -54,7 +54,11 @@ php artisan route:cache
 php artisan view:cache
 
 echo "Setting storage permissions..."
-chmod -R 775 storage bootstrap/cache
+# Artisan above runs as root, so files it wrote (compiled views, today's log) belong to root.
+# PHP-FPM runs as www-data and gets "Permission denied" (a 500) when it needs to rewrite one.
+# Only files with the wrong owner are touched, so this stays quick on a large storage folder.
+find storage bootstrap/cache ! -user www-data -exec chown www-data:www-data {} +
+chmod -R ug+rwX storage bootstrap/cache
 
 # Started only now: OPcache skips timestamp checks, so PHP-FPM must not load
 # any file before the caches above are written.
@@ -64,7 +68,8 @@ php-fpm -D
 # Set RUN_QUEUE_WORKER=false when a separate worker service runs `php artisan queue:work`.
 if [ "${RUN_QUEUE_WORKER:-true}" != "false" ]; then
     echo "Starting queue worker in background..."
-    php artisan queue:work --sleep=3 --tries=3 --max-time=3600 &
+    # As www-data, so the files it writes (logs, cache) stay writable by PHP-FPM.
+    su -s /bin/sh -c "php artisan queue:work --sleep=3 --tries=3 --max-time=3600" www-data &
 fi
 
 echo "Starting Nginx..."

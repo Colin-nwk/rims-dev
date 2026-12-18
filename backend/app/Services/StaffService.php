@@ -6,6 +6,7 @@ use App\Models\Staff;
 use Exception;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 
 class StaffService extends BaseService
 {
@@ -81,7 +82,13 @@ class StaffService extends BaseService
                 $postingData = array_intersect_key($data, array_flip([...PostingResolver::FIELDS, 'command_post_date']));
                 $data = array_diff_key($data, $postingData);
             }
+            $oldPhoto = $staff->photo;
             $staff->update($data);
+
+            // A replaced photo is no longer referenced anywhere: remove it from storage.
+            if ($oldPhoto && array_key_exists('photo', $data) && $data['photo'] !== $oldPhoto) {
+                $this->deleteFilesAfterCommit([$oldPhoto]);
+            }
 
             if ($postingData) {
                 app(StaffPostingService::class)->applyStaffPostingChange($staff, $postingData);
@@ -130,7 +137,42 @@ class StaffService extends BaseService
         return DB::transaction(function () use ($id) {
             $staff = $this->find($id);
 
-            return $staff->delete();
+            // Documents and education rows go with the staff row (foreign keys cascade), so
+            // their files and the photo have to be removed here or they stay on the CDN.
+            $files = array_merge(
+                [$staff->photo],
+                $staff->documents->pluck('file_path')->all(),
+                $staff->education->pluck('url')->all(),
+            );
+
+            $deleted = $staff->delete();
+            $this->deleteFilesAfterCommit($files);
+
+            return $deleted;
+        });
+    }
+
+    /**
+     * Delete stored files once the surrounding transaction commits, so a rolled-back change
+     * never leaves a record pointing at a file that is already gone.
+     *
+     * @param  array<int, mixed>  $paths
+     */
+    protected function deleteFilesAfterCommit(array $paths): void
+    {
+        $paths = array_values(array_unique(array_filter($paths, fn ($path): bool => is_string($path) && $path !== '')));
+        if ($paths === []) {
+            return;
+        }
+
+        DB::afterCommit(function () use ($paths): void {
+            foreach ($paths as $path) {
+                try {
+                    Storage::disk('public')->delete($path);
+                } catch (\Throwable $e) {
+                    report($e);
+                }
+            }
         });
     }
 

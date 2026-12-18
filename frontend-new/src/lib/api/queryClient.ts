@@ -1,6 +1,21 @@
-import { QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
 
-export const queryClient = new QueryClient({
+/**
+ * Almost every save in this app submits a change request (staff, documents, qualifications,
+ * postings, users). After any successful save, refresh the change-request lists and the
+ * pending badges, so they don't wait for their next poll to show the new request.
+ * Literal keys (not imported) avoid an import cycle with the services.
+ */
+const CHANGE_REQUEST_KEYS = [["change-requests"], ["dashboard"]];
+
+export const queryClient: QueryClient = new QueryClient({
+  mutationCache: new MutationCache({
+    onSuccess: () => {
+      for (const queryKey of CHANGE_REQUEST_KEYS) {
+        queryClient.invalidateQueries({ queryKey });
+      }
+    },
+  }),
   defaultOptions: {
     queries: {
       staleTime: 1000 * 60 * 5, // 5 minutes

@@ -384,6 +384,22 @@ class StatisticsServiceTest extends TestCase
         $this->assertEquals(3, $prisonStat['count']);
     }
 
+    public function test_lga_distribution_lists_the_top_lgas_and_adds_up_the_rest(): void
+    {
+        for ($i = 1; $i <= 32; $i++) {
+            Staff::factory()->count($i === 1 ? 5 : 1)->create(['lga' => sprintf('LGA %02d', $i)]);
+        }
+
+        $result = $this->service->getLgaStats();
+
+        $this->assertCount(31, $result);
+        $this->assertSame('Lga 01', $result[0]['label']);
+        $this->assertSame(5, $result[0]['count']);
+        $this->assertSame('Other LGAs', $result[30]['label']);
+        $this->assertSame(2, $result[30]['count']);
+        $this->assertSame(36, array_sum(array_column($result, 'count')));
+    }
+
     public function test_lga_distribution(): void
     {
         Staff::factory()->count(3)->create(['lga' => 'OBANILKU']);

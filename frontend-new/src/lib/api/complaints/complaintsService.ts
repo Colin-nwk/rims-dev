@@ -32,6 +32,8 @@ export type ComplaintListData = PaginatedResponse<ComplaintSummary> & {
 const OPEN_TICKET_POLL_MS = 4_000;
 const OPEN_TICKET_BACKOFF_POLL_MS = 15_000;
 const LIST_POLL_MS = 20_000;
+/** The menu badge is on every page for every signed-in user: poll it far less often. */
+const BADGE_POLL_MS = 120_000;
 
 /**
  * Complaints Service
@@ -321,8 +323,9 @@ export const useHelpDeskUnread = (options?: { enabled?: boolean }) => {
   return useQuery({
     queryKey: complaintsQueryKeys.unread(),
     queryFn: ({ signal }) => complaintsService.getUnreadCount(signal),
-    staleTime: 10_000,
-    refetchInterval: LIST_POLL_MS,
+    staleTime: 60_000,
+    refetchInterval: BADGE_POLL_MS,
+    refetchIntervalInBackground: false,
     ...options,
   });
 };

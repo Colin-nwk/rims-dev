@@ -15,12 +15,19 @@ import type { ApiResponse, ApiError } from "@/lib/api/types";
 
 const AUTH_QUERY_KEY = "auth";
 
-const SESSION_REFRESH_MS = 1000 * 60 * 5; // 5 minutes
+const SESSION_REFRESH_MS = 1000 * 60 * 10; // 10 minutes
+/**
+ * How long a fetched session counts as fresh. Every page and guard reads the session, so with
+ * no fresh period each mount and each window focus sent its own request (bursts of 4-6).
+ * A permission change still shows at once: a 403 invalidates the session.
+ */
+const SESSION_FRESH_MS = 1000 * 60; // 1 minute
 
 /**
  * Current user, roles and permissions, read fresh from the server.
- * localStorage only seeds the first render (no flash); the query refetches on
- * mount, window focus, reconnect and every few minutes, and is invalidated on 403.
+ * localStorage only seeds the first render (no flash); the query refetches when it is more
+ * than a minute old on mount, window focus or reconnect, every few minutes while the tab is
+ * visible, and is invalidated on 403.
  */
 export function useAuthSession() {
   const isAuthenticated = authService.isAuthenticated();
@@ -35,10 +42,11 @@ export function useAuthSession() {
         : undefined,
     initialDataUpdatedAt: 0,
     retry: false,
-    staleTime: 0,
+    staleTime: SESSION_FRESH_MS,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
     refetchInterval: SESSION_REFRESH_MS,
+    refetchIntervalInBackground: false,
   });
 }
 

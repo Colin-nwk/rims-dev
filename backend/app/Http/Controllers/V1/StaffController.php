@@ -8,12 +8,17 @@ use App\Http\Requests\UpdateStaffRequest;
 use App\Models\ChangeRequest;
 use App\Models\Staff;
 use App\Services\ChangeRequestService;
+use App\Services\StaffDirectoryExport;
 use App\Traits\ApiResponseTrait;
 use App\Traits\FileUploadTrait;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StaffController extends Controller
 {
@@ -42,34 +47,33 @@ class StaffController extends Controller
     public function store(StoreStaffRequest $request)
     {
         $this->authorize('staff.create');
+        $storedPaths = [];
         try {
             $data = $request->validated();
 
             if (isset($data['education']) && is_array($data['education'])) {
                 foreach ($data['education'] as $index => &$edu) {
                     if (isset($edu['url']) && $request->hasFile("education.{$index}.url")) {
-                        $file = $request->file("education.{$index}.url");
-                        $serviceNo = $data['service_no'];
                         $type = $edu['type'] ?? 'document';
-                        $timestamp = now()->timestamp;
-                        $filename = "{$serviceNo}_{$type}_{$timestamp}";
-                        $path = $this->uploadFile($file, 'education', 'public', $filename);
-                        if ($path) {
-                            $edu['url'] = $path;
-                        }
+                        $edu['url'] = $this->storeStaffUpload(
+                            $request->file("education.{$index}.url"),
+                            'education',
+                            "{$data['service_no']}_{$type}_".now()->timestamp,
+                            "education.{$index}.url",
+                            $storedPaths,
+                        );
                     }
                 }
             }
 
             if ($request->hasFile('photo')) {
-                $file = $request->file('photo');
-                $serviceNo = $data['service_no'];
-                $timestamp = now()->timestamp;
-                $filename = "{$serviceNo}_photo_{$timestamp}";
-                $path = $this->uploadFile($file, 'photos', 'public', $filename);
-                if ($path) {
-                    $data['photo'] = $path;
-                }
+                $data['photo'] = $this->storeStaffUpload(
+                    $request->file('photo'),
+                    'photos',
+                    "{$data['service_no']}_photo_".now()->timestamp,
+                    'photo',
+                    $storedPaths,
+                );
             }
 
             $changeRequest = $this->changeRequestService->submit(
@@ -82,6 +86,8 @@ class StaffController extends Controller
 
             return $this->successResponse($changeRequest, 'Staff creation request submitted for approval.', 201);
         } catch (\Exception $e) {
+            array_map(fn (string $path) => $this->discardStoredUpload($path), $storedPaths);
+
             return $this->exceptionResponse($e, 'We could not submit this request. Please try again.');
         }
     }
@@ -125,6 +131,7 @@ class StaffController extends Controller
             $this->authorize('staff.edit');
         }
 
+        $storedPaths = [];
         try {
             $data = $request->validated();
 
@@ -165,14 +172,13 @@ class StaffController extends Controller
 
             // Handle file uploads (Photo is standard)
             if ($request->hasFile('photo')) {
-                $file = $request->file('photo');
-                $serviceNo = $staff->service_no;
-                $timestamp = now()->timestamp;
-                $filename = "{$serviceNo}_photo_{$timestamp}";
-                $path = $this->uploadFile($file, 'photos', 'public', $filename);
-                if ($path) {
-                    $standardPayload['photo'] = $path;
-                }
+                $standardPayload['photo'] = $this->storeStaffUpload(
+                    $request->file('photo'),
+                    'photos',
+                    "{$staff->service_no}_photo_".now()->timestamp,
+                    'photo',
+                    $storedPaths,
+                );
             }
 
             $responses = DB::transaction(function () use ($sensitivePayload, $standardPayload, $request, $staff) {
@@ -204,6 +210,8 @@ class StaffController extends Controller
 
             return $this->successResponse($responses, 'Staff update request(s) submitted for approval.');
         } catch (\Exception $e) {
+            array_map(fn (string $path) => $this->discardStoredUpload($path), $storedPaths);
+
             return $this->exceptionResponse($e, 'We could not submit this request. Please try again.');
         }
     }
@@ -251,8 +259,15 @@ class StaffController extends Controller
      * Public ID card verification (QR code scans). Anyone can call this, so it leaves out the
      * identifiers used to verify a staff member's identity (IPPIS, date of birth).
      */
-    public function idCard(string $serviceNo)
+    public function idCard(Request $request, string $serviceNo)
     {
+        // The printed card's QR carries a code signed by the server. Without it the endpoint
+        // answers like an unknown number, so service numbers can't be walked to list staff.
+        $code = (string) $request->query('code', '');
+        if ($code === '' || ! hash_equals(Staff::idCardVerificationCode($serviceNo), $code)) {
+            return $this->errorResponse('Staff not found.', 404);
+        }
+
         $staff = Staff::with(['postingState', 'presentRank', 'initialRank'])
             ->where('service_no', $serviceNo)
             ->first();
@@ -301,6 +316,8 @@ class StaffController extends Controller
         if ($includePrivate) {
             $payload['ippis'] = $staff->ippis;
             $payload['dob'] = $staff->dob?->format('Y-m-d');
+            // Printed into the QR code; the public verify page needs it.
+            $payload['verify_code'] = Staff::idCardVerificationCode($staff->service_no);
         }
 
         return $payload;
@@ -474,6 +491,9 @@ class StaffController extends Controller
     {
         $this->authorize('staff.view');
 
+        $user = $request->user();
+        $includeSensitive = $user->can('staff.export_sensitive');
+
         $query = Staff::select([
             'id',
             'service_no',
@@ -511,7 +531,10 @@ class StaffController extends Controller
             'created_at',
         ])
             ->with([
-                'details:service_no,nin,bvn,place_of_birth,contact_address,permanent_home_address,blood_group,genotype,marital_status,pfa_name,pension_pin,next_of_kin_name,next_of_kin_phone,next_of_kin_relationship,bank_name,account_number,account_name',
+                // Identity, bank, pension and next-of-kin details only for those allowed to export them.
+                'details:'.implode(',', $includeSensitive
+                    ? ['service_no', 'nin', 'bvn', 'place_of_birth', 'contact_address', 'permanent_home_address', 'blood_group', 'genotype', 'marital_status', 'pfa_name', 'pension_pin', 'next_of_kin_name', 'next_of_kin_phone', 'next_of_kin_relationship', 'bank_name', 'account_number', 'account_name']
+                    : ['service_no', 'place_of_birth', 'blood_group', 'genotype', 'marital_status']),
                 'presentRank:id,title',
                 'initialRank:id,title',
                 'workDistribution:id,name',
@@ -522,6 +545,17 @@ class StaffController extends Controller
             ->filter($request->all());
 
         $data = $query->paginate($request->per_page ?? 5000);
+
+        // Exports copy personal data out of the system: keep a record of who took what.
+        Log::info('Staff export', [
+            'user_id' => $user->getKey(),
+            'user_type' => $user::class,
+            'page' => $data->currentPage(),
+            'rows' => $data->count(),
+            'total' => $data->total(),
+            'sensitive' => $includeSensitive,
+            'filters' => $request->except(['page', 'per_page']),
+        ]);
 
         // Transform data to include rank names directly
         $data->getCollection()->transform(function ($staff) {
@@ -534,6 +568,32 @@ class StaffController extends Controller
         });
 
         return $this->collectionResponse($data);
+    }
+
+    /**
+     * The staff directory as a CSV file built on the server, with the directory's filters.
+     * NIN, BVN, address, pension, bank and next-of-kin columns need staff.export_sensitive.
+     */
+    public function exportCsv(Request $request, StaffDirectoryExport $export): StreamedResponse
+    {
+        $this->authorize('staff.view');
+
+        $user = $request->user();
+        $includeSensitive = $user->can('staff.export_sensitive');
+        $filters = $request->except(['page', 'per_page', 'sort', 'sort_dir']);
+        $query = $export->query($filters, $includeSensitive);
+
+        // Exports copy personal data out of the system: keep a record of who took what.
+        Log::info('Staff export', [
+            'user_id' => $user->getKey(),
+            'user_type' => $user::class,
+            'format' => 'csv',
+            'rows' => (clone $query)->toBase()->getCountForPagination(),
+            'sensitive' => $includeSensitive,
+            'filters' => $filters,
+        ]);
+
+        return $export->download($query, $includeSensitive, 'Staff_Directory_'.now()->format('Y-m-d').'.csv');
     }
 
     /**
@@ -552,5 +612,23 @@ class StaffController extends Controller
         ]);
 
         return $this->successResponse(null, 'Staff password has been reset successfully');
+    }
+
+    /**
+     * Store a staff upload or fail with a 422 on that field. Paths stored so far are collected
+     * in $storedPaths so they can be removed if the request then fails.
+     *
+     * @param  array<int, string>  $storedPaths
+     */
+    private function storeStaffUpload(UploadedFile $file, string $directory, string $baseName, string $field, array &$storedPaths): string
+    {
+        try {
+            $path = $this->storeUploadOrFail($file, $directory, $baseName)['path'];
+        } catch (\Exception $e) {
+            throw ValidationException::withMessages([$field => $e->getMessage()]);
+        }
+        $storedPaths[] = $path;
+
+        return $path;
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Staff;
+use App\Support\LegacyStaffValues;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -22,6 +23,9 @@ class RimsMigrationService
     protected $skippedCount = 0;
 
     protected $errors = [];
+
+    /** @var array<string, true> IPPIS numbers that can't go in staff.ippis (shared, or already used) */
+    protected array $unavailableIppis = [];
 
     protected const MAX_BATCH_SIZE = 1000;
 
@@ -45,6 +49,18 @@ class RimsMigrationService
 
         $fallbackPasswordHash = Hash::make('password');
         $hasQualificationsTable = Schema::connection($this->oldConnection)->hasTable('qualifications');
+        // staff.ippis is unique: leave out numbers shared by several old records or already in use.
+        $this->unavailableIppis = DB::connection($this->oldConnection)
+            ->table('staff')
+            ->selectRaw('TRIM(ippis) AS ippis')
+            ->whereNotNull('ippis')
+            ->whereRaw("TRIM(ippis) <> ''")
+            ->groupByRaw('TRIM(ippis)')
+            ->havingRaw('COUNT(*) > 1')
+            ->pluck('ippis')
+            ->merge(DB::connection($this->newConnection)->table('staff')->whereNotNull('ippis')->pluck('ippis'))
+            ->mapWithKeys(fn ($ippis): array => [(string) $ippis => true])
+            ->all();
         $existingServiceNumbers = DB::connection($this->newConnection)
             ->table('staff')
             ->pluck('service_no')
@@ -171,10 +187,10 @@ class RimsMigrationService
             'surname' => $oldStaffRecord->sname,
             'first_name' => $oldStaffRecord->fname,
             'other_names' => $oldStaffRecord->othernames,
-            'sex' => $oldStaffRecord->sex,
-            'initial_rank' => $oldStaffRecord->iniRank,
-            'present_rank' => $oldStaffRecord->presentRank,
-            'level' => $this->parseInteger($oldStaffRecord->level),
+            'sex' => LegacyStaffValues::gender($oldStaffRecord->sex),
+            'initial_rank' => LegacyStaffValues::reference($oldStaffRecord->iniRank),
+            'present_rank' => LegacyStaffValues::reference($oldStaffRecord->presentRank),
+            'level' => LegacyStaffValues::reference($oldStaffRecord->level),
             'step' => $this->parseInteger($oldStaffRecord->Step),
             'dob' => $this->parseDate($oldStaffRecord->dob),
             'date_of_first_appointment' => $this->parseDate($oldStaffRecord->first_appt_date),
@@ -182,8 +198,9 @@ class RimsMigrationService
             'command_post_date' => $this->parseDate($oldStaffRecord->presentCommand_post_date),
             'state_of_origin' => $oldStaffRecord->stateOfOrigin,
             'lga' => $oldStaffRecord->lga,
-            'department' => $oldStaffRecord->dept,
+            'department' => LegacyStaffValues::text($oldStaffRecord->dept),
             'file_no' => $oldStaffRecord->fileNo,
+            'ippis' => $this->availableIppis($oldStaffRecord->ippis),
             'duty' => $oldStaffRecord->duty,
             'description' => $oldStaffRecord->description,
             'photo' => $oldStaffRecord->photo,
@@ -232,6 +249,21 @@ class RimsMigrationService
             'created_at' => $timestamp,
             'updated_at' => $timestamp,
         ];
+
+        // The old system wrote "0" for empty text; store NULL instead.
+        foreach (LegacyStaffValues::freeTextDetailColumns() as $column) {
+            if (array_key_exists($column, $details)) {
+                $details[$column] = LegacyStaffValues::freeText($details[$column]);
+            }
+        }
+        $details['marital_status'] = LegacyStaffValues::maritalStatus($details['marital_status']);
+
+        // Raw inserts skip the model casts: encrypt these columns here, as StaffDetail would.
+        foreach (LegacyStaffValues::encryptedDetailColumns() as $column) {
+            if (array_key_exists($column, $details)) {
+                $details[$column] = LegacyStaffValues::encrypted($details[$column]);
+            }
+        }
 
         return ['staff' => $staff, 'details' => $details];
     }
@@ -547,22 +579,7 @@ class RimsMigrationService
 
     protected function mapDegreeType($degreeType): ?string
     {
-        $typeMapping = [
-            'bachelor' => 'Bachelor',
-            'masters' => 'Masters',
-            'phd' => 'PhD',
-            'diploma' => 'Diploma',
-            'certificate' => 'Certificate',
-            'hnd' => 'HND',
-            'ond' => 'OND',
-            'nce' => 'NCE',
-            'ssce' => 'SSCE',
-            'fslc' => 'FSLC',
-        ];
-
-        $normalizedType = strtolower(trim($degreeType ?? ''));
-
-        return $typeMapping[$normalizedType] ?? $degreeType;
+        return LegacyStaffValues::qualificationType($degreeType);
     }
 
     /** @return array{old_database_total: int, new_database_total: int, pending_migration: int} */
@@ -597,6 +614,18 @@ class RimsMigrationService
             'new_database_total' => $newTotal,
             'pending_migration' => $pendingCount,
         ];
+    }
+
+    protected function availableIppis(mixed $value): ?string
+    {
+        $ippis = LegacyStaffValues::text($value);
+        if ($ippis === null || isset($this->unavailableIppis[$ippis])) {
+            return null;
+        }
+        // Claim it, so a later record in this run can't reuse it.
+        $this->unavailableIppis[$ippis] = true;
+
+        return $ippis;
     }
 
     public function resetCounters(): void

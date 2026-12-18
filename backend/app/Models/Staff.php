@@ -423,4 +423,13 @@ class Staff extends Authenticatable
             }
         }
     }
+
+    /**
+     * Code printed in the ID card's QR link (/staff/{service_no}?code=…). Derived from the app
+     * key, so only the server can make one, and it never changes for a service number.
+     */
+    public static function idCardVerificationCode(string $serviceNo): string
+    {
+        return substr(hash_hmac('sha256', 'id-card|'.$serviceNo, (string) config('app.key')), 0, 16);
+    }
 }

@@ -34,6 +34,12 @@ export default function StaffViewPage() {
   const { serviceNo } = useParams<{ serviceNo: string }>();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState("basic");
+  // Opening another staff record starts on the first section again.
+  const [tabFor, setTabFor] = useState(serviceNo);
+  if (tabFor !== serviceNo) {
+    setTabFor(serviceNo);
+    setActiveTab("basic");
+  }
 
   const { data: staffData, isLoading: isLoadingStaff } = useStaff(
     serviceNo || "",

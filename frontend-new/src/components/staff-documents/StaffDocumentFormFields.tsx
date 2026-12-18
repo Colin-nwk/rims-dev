@@ -1,11 +1,11 @@
 import { useMemo } from "react";
-import { ErrorMessage, Field } from "formik";
+import { ErrorMessage, Field, useFormikContext } from "formik";
 import {
   Calendar,
   Eye,
-  File,
+  File as FileIcon,
   FileText,
-  Image,
+  Image as ImageIcon,
   Loader2,
   Upload,
   X,
@@ -77,6 +77,8 @@ export function StaffDocumentFormFields({
   );
 
   const hasSavedFile = !!document?.file_path;
+  const { errors } = useFormikContext<{ file?: unknown }>();
+  const fileError = typeof errors.file === "string" ? errors.file : null;
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -170,11 +172,11 @@ export function StaffDocumentFormFields({
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   {isImageMimeType(document.mime_type) ? (
                     <div className="w-12 h-12 rounded-lg bg-blue-100 flex items-center justify-center shrink-0">
-                      <Image className="w-6 h-6 text-blue-600" />
+                      <ImageIcon className="w-6 h-6 text-blue-600" />
                     </div>
                   ) : (
                     <div className="w-12 h-12 rounded-lg bg-red-100 flex items-center justify-center shrink-0">
-                      <File className="w-6 h-6 text-red-600" />
+                      <FileIcon className="w-6 h-6 text-red-600" />
                     </div>
                   )}
                   <div className="min-w-0">
@@ -237,19 +239,26 @@ export function StaffDocumentFormFields({
                   </div>
                 ) : (
                   <div className="w-12 h-12 rounded-lg bg-slate-200 flex items-center justify-center shrink-0">
-                    <File className="w-6 h-6 text-slate-600" />
+                    <FileIcon className="w-6 h-6 text-slate-600" />
                   </div>
                 )}
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-slate-900 truncate">
                     {selectedFile.name}
                   </p>
-                  <p className="text-xs text-ncos-green-600">
-                    {formatFileSize(selectedFile.size)} ·{" "}
-                    {hasSavedFile
-                      ? "Will replace existing file on save"
-                      : "Ready to upload"}
-                  </p>
+                  {fileError ? (
+                    <p className="text-xs text-red-600">
+                      {formatFileSize(selectedFile.size)} · Can't be uploaded
+                      (see below)
+                    </p>
+                  ) : (
+                    <p className="text-xs text-ncos-green-600">
+                      {formatFileSize(selectedFile.size)} ·{" "}
+                      {hasSavedFile
+                        ? "Will replace existing file on save"
+                        : "Ready to upload"}
+                    </p>
+                  )}
                 </div>
               </div>
               {hasSavedFile && (

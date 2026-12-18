@@ -29,7 +29,6 @@ import {
   CreateStaffDTO,
   sexOptions,
   relationshipOptions,
-  educationTypes,
   StaffEducation,
 } from "@/lib/api/staff";
 import { getFileUrl, useGenericData } from "@/lib/api";
@@ -1435,6 +1434,11 @@ const EducationTab: React.FC<{
   formik: FormikProps<EditStaffFormValues>;
 }> = ({ formik }) => {
   const { values, errors, touched, setFieldValue } = formik;
+  // Same qualification types as the Qualifications page (the degree_types list).
+  const { data: genericData } = useGenericData();
+  const degreeTypes = (genericData?.degree_types ?? [])
+    .filter((dt) => dt.status)
+    .map((dt) => dt.title.trim());
 
   const getEducationError = (
     index: number,
@@ -1458,7 +1462,7 @@ const EducationTab: React.FC<{
   const addEducation = () => {
     const newEducation: Partial<StaffEducation> = {
       institution: "",
-      type: "Tertiary",
+      type: "",
       start_date: "",
     };
     setFieldValue("education", [...(values.education || []), newEducation]);
@@ -1549,11 +1553,15 @@ const EducationTab: React.FC<{
                   required
                 >
                   <option value="">Select Type</option>
-                  {educationTypes.map((type) => (
+                  {degreeTypes.map((type) => (
                     <option key={type} value={type}>
                       {type}
                     </option>
                   ))}
+                  {/* A stored type that isn't in the list stays selectable. */}
+                  {edu.type && !degreeTypes.includes(edu.type) && (
+                    <option value={edu.type}>{edu.type}</option>
+                  )}
                 </Select>
                 <Input
                   label="Start Date"

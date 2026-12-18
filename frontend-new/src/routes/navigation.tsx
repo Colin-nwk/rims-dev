@@ -134,7 +134,8 @@ export function useMainNavItems(): NavItem[] {
   const { data: adminRequests } = useChangeRequests(
     { per_page: 1, summary: true, with_counts: true },
     { status: "PENDING" },
-    { enabled: canSeeApprovals, refetchInterval: 60000 }, // 60 seconds
+    // Saves refresh it at once (see queryClient); the poll only catches other people's requests.
+    { enabled: canSeeApprovals, refetchInterval: 120_000 },
   );
 
   // Staff: fetch their own pending change requests
@@ -142,10 +143,11 @@ export function useMainNavItems(): NavItem[] {
   const { data: staffRequests } = useChangeRequests(
     { per_page: 1, summary: true },
     { status: "PENDING", service_no: staffServiceNo },
-    { enabled: !!staffServiceNo, refetchInterval: 60000 }, // 60 seconds
+    // Staff only see their own requests change when an admin decides: every 5 minutes is plenty.
+    { enabled: !!staffServiceNo, refetchInterval: 300_000 },
   );
 
-  // Tickets with replies the user hasn't seen (refreshes itself every 20 seconds)
+  // Tickets with replies the user hasn't seen (refreshes itself every 2 minutes)
   const { data: helpDeskUnread } = useHelpDeskUnread({ enabled: !!user });
   const helpDeskUnreadCount = helpDeskUnread ?? 0;
 

@@ -9,6 +9,9 @@ use Illuminate\Support\Str;
 
 trait FileUploadTrait
 {
+    /** Size in bytes of the file the last uploadFile() call stored, so callers need not ask the disk. */
+    protected ?int $lastStoredSize = null;
+
     /**
      * Upload File with security validations
      *
@@ -16,6 +19,8 @@ trait FileUploadTrait
      */
     public function uploadFile(UploadedFile $file, string $directory = 'uploads', string $disk = 'public', ?string $filename = null)
     {
+        $this->lastStoredSize = null;
+
         try {
             // Validate file type
             if (! $this->isValidFileType($file)) {
@@ -35,7 +40,7 @@ trait FileUploadTrait
             $baseName = $filename ? $this->sanitizeFilename($filename) : Str::random(40);
 
             $profile = config($directory === 'photos' ? 'uploads.profiles.photo' : 'uploads.profiles.document');
-            $optimized = app(ImageOptimizer::class)->optimize($file, $profile['max_edge'], $profile['quality']);
+            $optimized = app(ImageOptimizer::class)->optimize($file, $profile['max_edge'], $profile['quality'], $profile['format'] ?? 'webp');
 
             if ($optimized) {
                 $path = "{$directory}/{$baseName}.{$optimized['extension']}";
@@ -43,11 +48,13 @@ trait FileUploadTrait
                 if (! Storage::disk($disk)->put($path, $optimized['contents'])) {
                     throw new \Exception('Failed to write optimized file to storage');
                 }
+                $this->lastStoredSize = strlen($optimized['contents']);
 
                 return $path;
             }
 
             $path = $file->storeAs($directory, $baseName.'.'.$file->getClientOriginalExtension(), $disk);
+            $this->lastStoredSize = $path === false ? null : (int) $file->getSize();
 
             // Return public URL or relative path depending on requirement.
             // For now, storing storage path. URL generation can happen in accessor.
@@ -86,7 +93,8 @@ trait FileUploadTrait
 
         return [
             'path' => $path,
-            'size' => (int) Storage::disk('public')->size($path),
+            // Known from the upload: asking the CDN for it costs a second round trip.
+            'size' => $this->lastStoredSize ?? (int) Storage::disk('public')->size($path),
             'mime_type' => $mimeType,
         ];
     }

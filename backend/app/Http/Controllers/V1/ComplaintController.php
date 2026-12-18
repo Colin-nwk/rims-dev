@@ -12,6 +12,7 @@ use App\Models\ComplaintMessage;
 use App\Models\ComplaintRead;
 use App\Models\Staff;
 use App\Models\User;
+use App\Support\ComplaintUnreadCache;
 use App\Traits\ApiResponseTrait;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
@@ -83,10 +84,10 @@ class ComplaintController extends Controller
     {
         $user = $request->user();
 
-        $unread = Complaint::query()
+        $unread = ComplaintUnreadCache::remember($user, fn (): int => Complaint::query()
             ->visibleTo($user)
             ->hasUnreadFor($user, $this->canReplyToOthers($user))
-            ->count();
+            ->count());
 
         return $this->successResponse(['unread' => $unread]);
     }

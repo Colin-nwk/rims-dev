@@ -44,6 +44,30 @@ class ChangeRequest extends Model
         'data' => 'array',
     ];
 
+    /** Keys in `data` whose values must never leave the server (the stored value is a hash). */
+    public const SECRET_DATA_KEYS = ['password', 'password_confirmation', 'current_password', 'remember_token'];
+
+    /**
+     * Approvers see that a password was set, never its hash. `data` itself keeps the hash,
+     * because approving the request needs it.
+     *
+     * @return array<string, mixed>
+     */
+    public function toArray()
+    {
+        $array = parent::toArray();
+
+        if (isset($array['data']) && is_array($array['data'])) {
+            foreach (self::SECRET_DATA_KEYS as $key) {
+                if (array_key_exists($key, $array['data'])) {
+                    $array['data'][$key] = $array['data'][$key] === null ? null : '(set)';
+                }
+            }
+        }
+
+        return $array;
+    }
+
     /**
      * Filter by one status or several: "APPROVED", "APPROVED,REJECTED" or ["APPROVED", "REJECTED"].
      * Unknown values are ignored; if none are valid, no status filter is applied.

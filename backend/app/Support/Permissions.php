@@ -25,6 +25,7 @@ final class Permissions
                 'create' => 'Create new staff records',
                 'edit' => 'Edit existing staff records',
                 'delete' => 'Delete staff records',
+                'export_sensitive' => 'Include NIN, BVN, bank, pension and next-of-kin details in staff exports',
             ],
             'staff-education' => [
                 'view' => 'View education records',

@@ -10,7 +10,7 @@ import {
   Users,
   XCircle,
 } from "lucide-react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 
 const InfoItem = ({
   label,
@@ -59,7 +59,10 @@ const SectionHeader = ({
 
 export default function StaffProfile() {
   const { serviceNo } = useParams<{ serviceNo: string }>();
-  const { data, isLoading, error } = useStaffIDCard(serviceNo || "");
+  const [searchParams] = useSearchParams();
+  // The QR on a printed card carries ?code=; without it the server doesn't reveal anything.
+  const code = searchParams.get("code") || "";
+  const { data, isLoading, error } = useStaffIDCard(serviceNo || "", code);
 
   // Loading state
   if (isLoading) {

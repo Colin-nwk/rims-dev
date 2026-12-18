@@ -64,7 +64,7 @@ class OptimizeStoredFilesCommand extends Command
                 file_put_contents($tmp, $disk->get($oldPath));
                 $upload = new UploadedFile($tmp, basename($oldPath), mime_content_type($tmp) ?: null, null, true);
 
-                $result = $optimizer->optimize($upload, $profile['max_edge'], $profile['quality']);
+                $result = $optimizer->optimize($upload, $profile['max_edge'], $profile['quality'], $profile['format'] ?? 'webp');
                 $originalSize = filesize($tmp);
                 @unlink($tmp);
 
@@ -72,7 +72,7 @@ class OptimizeStoredFilesCommand extends Command
                     return;
                 }
 
-                $newPath = preg_replace('/\.[^.\/]+$/', '', $oldPath).'.webp';
+                $newPath = preg_replace('/\.[^.\/]+$/', '', $oldPath).'.'.$result['extension'];
                 $saved += $originalSize - strlen($result['contents']);
                 $converted++;
 

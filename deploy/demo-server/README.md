@@ -329,6 +329,115 @@ In the browser: sign in as an admin, open a staff record with a photo and one wi
 certificate, then sign in on the staff login with a service number as both username and
 password.
 
+## 12. Update: fixes from the 18 Dec 2026 live test
+
+These fixes come from `docs/qa/2026-12-18-demo-live-test.md`. Its "Fix status" table lists every
+finding fixed in code. The ones that need steps on the server:
+- D9 (staff details stored unencrypted), D8 (`staff.ippis` empty), D1 (gender), D2 ("0" for
+  empty values, department spellings, marital status) and D7 (qualification types): the
+  repair command in step 4.
+- O2 (root-owned files in `storage`): fixed in `docker/start.sh`, so the rebuild in step 2 is
+  enough.
+- S2: the new permission `staff.export_sensitive` is created by `permissions:sync` when the
+  container starts. Only super-admin has it. Give it to another role in Roles & Permissions
+  only if that role really needs NIN, BVN, bank and next-of-kin columns in exports.
+- D3 to D6: read-only questions for the old database; step 7 prints the answers.
+
+The code must be **committed** first: `git archive` packs `HEAD`, not the working folder.
+
+1. On the PC: build the archive and the frontend as in step 1, then upload both.
+
+2. On the server: replace the code and rebuild. `backend.env` and `storage/` live outside
+   `app/`, so replacing `app/` keeps them.
+
+   ```bash
+   cd /home/mount-point/rims-v2
+   rm -rf app && tar -xzf upload/rims-app-<commit>.tar.gz && echo <commit> > app/COMMIT
+   cd app/deploy/demo-server && docker compose up -d --build api
+   tar -xzf /home/mount-point/rims-v2/upload/frontend-dist.tar.gz --no-same-owner -C /home/demo.rims.com.ng/public_html
+   chown -R demo.rims.com.ng:demo.rims.com.ng /home/demo.rims.com.ng/public_html
+   ```
+
+3. Copy the two tables inside MariaDB, so the repair can be undone. The copies stay in the
+   database, not in a dump file, and are dropped in step 6. `mysql` asks for the root password.
+
+   ```bash
+   mysql -u root -p rims_v2 -e "CREATE TABLE staff_details_bak_20261218 AS SELECT * FROM staff_details; CREATE TABLE staff_bak_20261218 AS SELECT id, service_no, sex, ippis, initial_rank, present_rank, level, department FROM staff; CREATE TABLE staff_education_bak_20261218 AS SELECT id, type FROM staff_education;"
+   ```
+
+4. Repair the data. The dry run prints counts only. The real run asks no questions with
+   `--force`, and only writes rows that change, so it is safe to run again.
+
+   ```bash
+   cd /home/mount-point/rims-v2/app/deploy/demo-server
+   docker compose exec -T api php artisan rims:repair-staff-data --dry-run
+   docker compose exec -T api php artisan rims:repair-staff-data --force
+   ```
+
+   What it does:
+   - Encrypts every plain-text value in the encrypted `staff_details` columns (IPPIS, NIN, BVN,
+     pension PIN, bank details, addresses, phones). Blank values become NULL.
+   - Copies IPPIS into `staff.ippis`. A number shared by more than one staff member is left
+     empty and counted, because `staff.ippis` must be unique.
+   - Changes `M`/`male` to `Male` and `F`/`female` to `Female`.
+   - Sets the old "0" placeholder to NULL in the free-text detail columns (next of kin,
+     addresses, NIN, bank…), and initial rank, present rank and level 0 to NULL.
+   - Spells marital status one way (Single, Married, Divorced, Separated, Widowed). Other
+     values (such as `complicated`) are kept for someone to review.
+   - Merges department spellings that differ only in case, spaces or punctuation (`GD`, `G/D`,
+     `gd.`) into the most used one, and prints each merge. Different words ("General Duty"
+     vs "GD") are not merged: that is a decision for the owner.
+   - Maps migrated qualification types onto the form's list (`Bachelor`s` → `Bachelor Degree`,
+     `O Level` → `Senior Secondary Certificate`, `Associate` → `Associate Degree`…). Unknown
+     types are kept.
+
+   Then clear the cached statistics and dashboard figures, which still hold the old values
+   (`start.sh` runs the same command on every start):
+
+   ```bash
+   docker compose exec -T api php artisan cache:clear
+   ```
+
+5. Check (prints counts only, no personal data):
+
+   ```bash
+   docker compose exec -T api php artisan tinker --execute='$d=App\Models\StaffDetail::whereNotNull("ippis")->first(); echo "detail readable: ".($d && $d->ippis !== null ? "yes" : "no").PHP_EOL; echo "staff.ippis filled: ".App\Models\Staff::whereNotNull("ippis")->count().PHP_EOL; echo "gender: ".json_encode(DB::table("staff")->selectRaw("sex, count(*) n")->groupBy("sex")->pluck("n","sex")).PHP_EOL;'
+   ```
+
+   Then, in the browser, open a staff record: IPPIS, NIN and bank details should show.
+   `Decryption failed` should stop appearing in `storage/logs`.
+
+6. When the checks pass, drop the copies. They hold the plain-text NIN, BVN and bank details.
+
+   ```bash
+   mysql -u root -p rims_v2 -e "DROP TABLE staff_details_bak_20261218, staff_bak_20261218, staff_education_bak_20261218;"
+   ```
+
+To undo the repair before step 6, copy the columns back from the three copies by `id`.
+
+7. Read-only data audit for D3 to D6 (empty records, postings and zones, ages, status). It
+   reads both databases and prints counts, code values and a few service numbers, no names or
+   dates. Paste the output back for review: the posting/zone mapping and any status change
+   are decided from it, not guessed.
+
+   ```bash
+   docker compose exec -T api php artisan rims:data-audit
+   ```
+
+What users will notice after this update:
+- **Export** in the Staff Directory now downloads a CSV file built on the server (opens in
+  Excel), in one request, instead of building an Excel file in the browser from 5,000-row
+  pages. NIN, BVN, address, pension, bank and next-of-kin columns appear only for users with
+  `staff.export_sensitive`. Every export is written to the app log (who, filters, row count).
+- **ID card QR codes** now carry a code (`/staff/<no>?code=…`). Cards printed before this
+  update open "Staff not found" and must be reprinted. The code comes from `APP_KEY`:
+  changing `APP_KEY` invalidates every printed card (and every encrypted value).
+- Badges refresh less often: the Help Desk badge every 2 minutes, the admin Approvals badge
+  every 2 minutes, a staff member's own pending count every 5 minutes, and only while the
+  tab is visible. A save refreshes them immediately.
+- The Status filter has an **Active** option (status = 1, the same rule as the dashboard).
+- `/change-requests` opened by an admin goes to Approvals.
+
 ## Capacity (heavy login traffic)
 
 The `perf/demo-server-capacity` changes add Redis (sessions, cache, queue, rate limits), 120

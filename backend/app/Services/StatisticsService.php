@@ -828,9 +828,14 @@ class StatisticsService
         );
     }
 
+    /** LGAs listed by name; the rest are added up in one "Other LGAs" row. */
+    private const LGA_TOP_N = 30;
+
     private function lgaDistribution(Builder $staff, int $total): array
     {
-        return $this->grouped(
+        // The data holds hundreds of LGA spellings and the page charts the top 10, so the full
+        // list made this the largest statistics response (~150 KB) for rows nobody sees.
+        return $this->topWithOther($this->grouped(
             (clone $staff)
                 ->selectRaw('staff.lga as label, COUNT(*) as count')
                 ->whereNotNull('staff.lga')
@@ -840,7 +845,24 @@ class StatisticsService
             $total,
             'Not Specified',
             fn (string $lga): string => ucwords(strtolower($lga)),
-        );
+        ), self::LGA_TOP_N, 'Other LGAs', $total);
+    }
+
+    /**
+     * Keep the first $limit rows (already sorted by count) and add up the rest in one row.
+     *
+     * @param  list<array{label: string, count: int, percentage: float|int}>  $rows
+     * @return list<array{label: string, count: int, percentage: float|int}>
+     */
+    private function topWithOther(array $rows, int $limit, string $otherLabel, int $total): array
+    {
+        if (count($rows) <= $limit) {
+            return $rows;
+        }
+
+        $rest = array_sum(array_column(array_slice($rows, $limit), 'count'));
+
+        return [...array_slice($rows, 0, $limit), $this->item($otherLabel, $rest, $total)];
     }
 
     /**

@@ -206,7 +206,8 @@ class StaffControllerTest extends TestCase
         // With permission
         \Illuminate\Support\Facades\Gate::define('staff.view', fn () => true);
 
-        $response = $this->getJson("/api/v1/staff/id-card/{$staff->service_no}");
+        $code = \App\Models\Staff::idCardVerificationCode($staff->service_no);
+        $response = $this->getJson("/api/v1/staff/id-card/{$staff->service_no}?code={$code}");
         $response->assertStatus(200)
             ->assertJsonPath('data.service_no', $staff->service_no);
     }

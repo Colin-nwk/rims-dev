@@ -52,7 +52,7 @@ Route::get('{model}/{id}', [GenericController::class, 'show'])->where('model', '
 Route::get('generic-data', [GenericController::class, 'getGenericData'])->middleware('cache.headers:private;max_age=600;etag');
 
 // Staff ID Card - Public access (for QR code scanning)
-Route::get('staff/id-card/{serviceNo}', [StaffController::class, 'idCard'])->middleware('throttle:60,1');
+Route::get('staff/id-card/{serviceNo}', [StaffController::class, 'idCard'])->middleware('throttle:30,1');
 
 // Staff Photo - Public access (serves photos with CORS headers for ID card generation)
 Route::get('staff/photo/{path}', [StaffController::class, 'servePhoto'])->where('path', '.*');
@@ -133,6 +133,7 @@ Route::middleware(['auth:sanctum', EnsureAuthenticatedAccountIsActive::class, 't
     Route::post('staff-reports/export', [StaffReportController::class, 'export'])->middleware('throttle:sensitive');
     Route::get('staff-reports/{staff}', [StaffReportController::class, 'show']);
     Route::get('staff/export', [StaffController::class, 'export'])->middleware('throttle:sensitive');
+    Route::get('staff/export/csv', [StaffController::class, 'exportCsv'])->middleware('throttle:sensitive');
     Route::get('staff/{staff}/id-card', [StaffController::class, 'printableIdCard']);
     Route::apiResource('staff', StaffController::class);
     // Staff Role Management

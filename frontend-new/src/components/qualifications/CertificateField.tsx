@@ -3,9 +3,9 @@ import { ErrorMessage, useFormikContext } from "formik";
 import {
   AlertTriangle,
   Eye,
-  File,
+  File as FileIcon,
   FileText,
-  Image,
+  Image as ImageIcon,
   Loader2,
   RefreshCw,
   Upload,
@@ -131,12 +131,12 @@ export const CertificateField: React.FC<CertificateFieldProps> = ({
                     {signed.isLoading ? (
                       <Loader2 className="w-5 h-5 text-blue-600 animate-spin" />
                     ) : (
-                      <Image className="w-6 h-6 text-blue-600" />
+                      <ImageIcon className="w-6 h-6 text-blue-600" />
                     )}
                   </div>
                 ) : (
                   <div className="flex items-center justify-center w-12 h-12 bg-red-100 rounded-lg shrink-0">
-                    <File className="w-6 h-6 text-red-600" />
+                    <FileIcon className="w-6 h-6 text-red-600" />
                   </div>
                 )}
                 <div className="min-w-0">
@@ -207,12 +207,18 @@ export const CertificateField: React.FC<CertificateFieldProps> = ({
                 <p className="text-sm font-medium truncate text-slate-900">
                   {file.name}
                 </p>
-                <p className="text-xs text-ncos-green-600">
-                  {formatSize(file.size)} ·{" "}
-                  {existingPath
-                    ? "Will replace existing file on save"
-                    : "Ready to upload"}
-                </p>
+                {certificateFileError(file) ? (
+                  <p className="text-xs text-red-600">
+                    {formatSize(file.size)} · Can't be uploaded (see below)
+                  </p>
+                ) : (
+                  <p className="text-xs text-ncos-green-600">
+                    {formatSize(file.size)} ·{" "}
+                    {existingPath
+                      ? "Will replace existing file on save"
+                      : "Ready to upload"}
+                  </p>
+                )}
               </div>
             </div>
             {uploadProgress !== null && (

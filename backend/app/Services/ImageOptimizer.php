@@ -21,16 +21,34 @@ class ImageOptimizer
     }
 
     /**
-     * Downscale and re-encode an image as WebP.
+     * Downscale and re-encode an image.
+     *
+     * $format 'webp' re-encodes as WebP (photos). 'original' keeps the uploaded type (JPEG stays
+     * JPEG, PNG stays PNG): documents are opened by people in other tools, and some older
+     * viewers can't open WebP.
      *
      * Returns null when the file should be stored as-is: unsupported type or
-     * server, unreadable image, or the WebP result is not smaller.
+     * server, unreadable image, or the result is not smaller.
      *
      * @return array{contents: string, extension: string, mime: string}|null
      */
-    public function optimize(UploadedFile $file, int $maxEdge, int $quality): ?array
+    public function optimize(UploadedFile $file, int $maxEdge, int $quality, string $format = 'webp'): ?array
     {
-        if (! config('uploads.optimize_images', true) || ! $this->isSupported()) {
+        if (! config('uploads.optimize_images', true)) {
+            return null;
+        }
+
+        $mime = $file->getMimeType();
+        $target = $format === 'original'
+            ? match ($mime) {
+                'image/jpeg' => 'jpeg',
+                'image/png' => 'png',
+                'image/webp' => 'webp',
+                default => null,
+            }
+        : 'webp';
+
+        if ($target === null || ($target === 'webp' && ! $this->isSupported()) || ! extension_loaded('gd')) {
             return null;
         }
 
@@ -60,18 +78,27 @@ class ImageOptimizer
             imagealphablending($image, false);
             imagesavealpha($image, true);
 
+            $quality = max(1, min(100, $quality));
             ob_start();
-            $encoded = imagewebp($image, null, max(1, min(100, $quality)));
-            $webp = ob_get_clean();
+            $encoded = match ($target) {
+                'jpeg' => imagejpeg($image, null, $quality),
+                'png' => imagepng($image, null, 9),
+                default => imagewebp($image, null, $quality),
+            };
+            $output = ob_get_clean();
         } finally {
             imagedestroy($image);
         }
 
-        if (! $encoded || $webp === '' || $webp === false || strlen($webp) >= strlen($contents)) {
+        if (! $encoded || $output === '' || $output === false || strlen($output) >= strlen($contents)) {
             return null;
         }
 
-        return ['contents' => $webp, 'extension' => 'webp', 'mime' => 'image/webp'];
+        return match ($target) {
+            'jpeg' => ['contents' => $output, 'extension' => 'jpg', 'mime' => 'image/jpeg'],
+            'png' => ['contents' => $output, 'extension' => 'png', 'mime' => 'image/png'],
+            default => ['contents' => $output, 'extension' => 'webp', 'mime' => 'image/webp'],
+        };
     }
 
     /**

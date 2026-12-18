@@ -63,17 +63,6 @@ export const staffDetailSchema = z
     },
   );
 
-// Education type values
-export const educationTypes = [
-  "Primary",
-  "Secondary",
-  "Tertiary",
-  "Professional",
-  "Other",
-] as const;
-
-export type EducationType = (typeof educationTypes)[number];
-
 // Sex/Gender values (still hardcoded as it's a simple binary field)
 export const sexOptions = ["Male", "Female"] as const;
 export type SexOption = (typeof sexOptions)[number];
@@ -95,9 +84,8 @@ export const staffEducationSchema = z
   .object({
     institution: z.string().min(1, "Institution is required"),
     course: z.string().optional(),
-    type: z.enum(educationTypes, {
-      message: "Education type is required",
-    }),
+    // One of the degree_types titles (or a type stored before that list existed).
+    type: z.string().trim().min(1, "Education type is required"),
     start_date: z.string().min(1, "Start date is required"),
     end_date: z.string().optional(),
     url: z.union([z.instanceof(File), z.string()]).optional(), // File or string URL

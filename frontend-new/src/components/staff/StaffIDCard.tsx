@@ -58,7 +58,7 @@ export const StaffIDCard: React.FC<StaffIDCardProps> = ({
     if (!isOpen || !staffData) return;
 
     let isMounted = true;
-    const verificationUrl = `${window.location.origin}/staff/${staffData.service_no}`;
+    const verificationUrl = `${window.location.origin}/staff/${encodeURIComponent(staffData.service_no)}?code=${encodeURIComponent(staffData.verify_code ?? "")}`;
 
     // Generate QR code
     QRCode.toDataURL(verificationUrl, {

@@ -7,6 +7,7 @@ export const PERMISSIONS = {
   STAFF_CREATE: "staff.create",
   STAFF_EDIT: "staff.edit",
   STAFF_DELETE: "staff.delete",
+  STAFF_EXPORT_SENSITIVE: "staff.export_sensitive",
   STAFF_EDUCATION_VIEW: "staff-education.view",
   STAFF_EDUCATION_CREATE: "staff-education.create",
   STAFF_EDUCATION_EDIT: "staff-education.edit",

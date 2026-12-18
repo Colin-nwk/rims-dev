@@ -9,6 +9,13 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 
 class ComplaintMessage extends Model
 {
+    protected static function booted(): void
+    {
+        // Keeps the cached Help Desk unread badge in step with every change.
+        static::saved(fn () => \App\Support\ComplaintUnreadCache::bump());
+        static::deleted(fn () => \App\Support\ComplaintUnreadCache::bump());
+    }
+
     use HasFactory;
 
     protected $fillable = [

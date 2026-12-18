@@ -241,6 +241,8 @@ export interface StaffIDCardData {
   posting_state_name?: string;
   station?: string | null;
   updated_at?: string;
+  /** Only on the printable card: goes into the QR link so the public page can verify it. */
+  verify_code?: string;
 }
 
 // Role type
@@ -260,6 +262,8 @@ export interface AssignRoleDTO {
 // Staff filters for list query
 export interface StaffFilters {
   staff_status_id?: number;
+  /** 1 = active, the same rule the dashboard's Active count uses. */
+  status?: number;
   posting_category?: PostingCategory | "none";
   posting_state_id?: number;
   prison?: number;

@@ -19,10 +19,7 @@ import { toast } from "react-toastify";
 import { ROUTES } from "@/routes/constants";
 import { formatNumberWithCommas } from "@/lib/utils";
 import { getErrorMessage } from "@/lib/api/errors";
-import {
-  fetchAllDataAndExport,
-  type ColumnMapping,
-} from "@/lib/helpers/excel-export";
+import { staffService } from "@/lib/api/staff/staffService";
 
 const StaffDirectory = () => {
   const navigate = useNavigate();
@@ -48,6 +45,7 @@ const StaffDirectory = () => {
     { page, per_page: perPage, search: filters.search },
     {
       staff_status_id: filters.staff_status_id,
+      status: filters.status,
       sex: filters.sex,
       work_distribution_id: filters.work_distribution_id,
       present_rank: filters.present_rank,
@@ -161,118 +159,14 @@ const StaffDirectory = () => {
     );
   };
 
-  // Export handler
+  // Export handler: the server writes the CSV with the same filters as the list.
   const handleExport = async () => {
     setIsExporting(true);
 
-    // Column mappings - use name variants for IDs
-    const columnMappings: ColumnMapping[] = [
-      { key: "service_no", columnName: "Service Number" },
-      { key: "surname", columnName: "Surname" },
-      { key: "first_name", columnName: "First Name" },
-      { key: "other_names", columnName: "Other Names" },
-      { key: "email", columnName: "Email" },
-      { key: "phone_number", columnName: "Phone Number" },
-      { key: "sex", columnName: "Sex" },
-      { key: "dob", columnName: "Date of Birth" },
-      { key: "state_of_origin", columnName: "State of Origin" },
-      { key: "lga", columnName: "LGA" },
-      { key: "present_rank_name", columnName: "Present Rank" },
-      { key: "initial_rank_name", columnName: "Initial Rank" },
-      { key: "level", columnName: "Level" },
-      { key: "step", columnName: "Step" },
-      { key: "department", columnName: "Department" },
-      { key: "duty", columnName: "Duty" },
-      { key: "station", columnName: "Current Posting" },
-      {
-        key: "date_of_first_appointment",
-        columnName: "Date of First Appointment",
-      },
-      {
-        key: "present_appointment_date",
-        columnName: "Present Appointment Date",
-      },
-      { key: "command_post_date", columnName: "Posting Date" },
-      { key: "file_no", columnName: "File Number" },
-      { key: "ippis", columnName: "IPPIS" },
-      { key: "status", columnName: "Status" },
-      { key: "is_verified", columnName: "Verified" },
-      { key: "retirement_date_formatted", columnName: "Retirement Date" },
-      { key: "details.nin", columnName: "NIN" },
-      { key: "details.bvn", columnName: "BVN" },
-      { key: "details.place_of_birth", columnName: "Place of Birth" },
-      { key: "details.contact_address", columnName: "Contact Address" },
-      {
-        key: "details.permanent_home_address",
-        columnName: "Permanent Home Address",
-      },
-      { key: "details.blood_group", columnName: "Blood Group" },
-      { key: "details.genotype", columnName: "Genotype" },
-      { key: "details.marital_status", columnName: "Marital Status" },
-      { key: "details.pfa_name", columnName: "PFA Name" },
-      { key: "details.pension_pin", columnName: "Pension PIN" },
-      { key: "details.next_of_kin_name", columnName: "Next of Kin Name" },
-      { key: "details.next_of_kin_phone", columnName: "Next of Kin Phone" },
-      {
-        key: "details.next_of_kin_relationship",
-        columnName: "Next of Kin Relationship",
-      },
-      { key: "details.bank_name", columnName: "Bank Name" },
-      { key: "details.account_number", columnName: "Account Number" },
-      { key: "details.account_name", columnName: "Account Name" },
-      { key: "created_at", columnName: "Created At" },
-    ];
-
-    // Include only specific columns (use name variants instead of IDs)
-    const includeColumns = [
-      "service_no",
-      "surname",
-      "first_name",
-      "other_names",
-      "email",
-      "phone_number",
-      "sex",
-      "dob",
-      "state_of_origin",
-      "lga",
-      "present_rank_name",
-      "initial_rank_name",
-      "level",
-      "step",
-      "department",
-      "duty",
-      "station",
-      "date_of_first_appointment",
-      "present_appointment_date",
-      "command_post_date",
-      "file_no",
-      "ippis",
-      "status",
-      "is_verified",
-      "retirement_date_formatted",
-      "details.nin",
-      "details.bvn",
-      "details.place_of_birth",
-      "details.contact_address",
-      "details.permanent_home_address",
-      "details.blood_group",
-      "details.genotype",
-      "details.marital_status",
-      "details.pfa_name",
-      "details.pension_pin",
-      "details.next_of_kin_name",
-      "details.next_of_kin_phone",
-      "details.next_of_kin_relationship",
-      "details.bank_name",
-      "details.account_number",
-      "details.account_name",
-      "created_at",
-    ];
-
-    // Build filters for export
     const exportFilters: Record<string, string | undefined> = {
       search: filters.search,
       staff_status_id: filters.staff_status_id?.toString(),
+      status: filters.status?.toString(),
       sex: filters.sex,
       work_distribution_id: filters.work_distribution_id?.toString(),
       present_rank: filters.present_rank,
@@ -291,25 +185,19 @@ const StaffDirectory = () => {
     };
 
     try {
-      const result = await fetchAllDataAndExport(
-        "/staff/export",
-        "Staff_Directory",
-        exportFilters,
-        5000,
-        undefined,
-        undefined,
-        columnMappings,
-        undefined,
-        includeColumns,
-      );
-
-      if (result.status) {
-        toast.success("Staff directory exported successfully");
-      } else {
-        toast.error("Failed to export staff directory");
-      }
-    } catch {
-      toast.error("An error occurred while exporting");
+      const blob = await staffService.exportCsv(exportFilters);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `Staff_Directory_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      // Give the browser a moment to start the download before freeing the file.
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      toast.success("Staff directory exported successfully");
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Failed to export staff directory"));
     } finally {
       setIsExporting(false);
     }

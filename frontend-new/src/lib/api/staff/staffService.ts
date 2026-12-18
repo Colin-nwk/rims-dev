@@ -99,10 +99,30 @@ class StaffService {
   /**
    * Get ID card data (public endpoint - no authentication required)
    */
-  async getIDCard(serviceNo: string): Promise<ApiResponse<StaffIDCardData>> {
+  /**
+   * The staff directory as a CSV file, built on the server with the given filters.
+   * Identity, bank and next-of-kin columns are included only for staff.export_sensitive.
+   */
+  async exportCsv(filters: Record<string, string | undefined>): Promise<Blob> {
+    const params = Object.fromEntries(
+      Object.entries(filters).filter(([, value]) => value !== undefined && value !== ""),
+    );
+    const response = await apiClient.get<Blob>("/staff/export/csv", {
+      params,
+      responseType: "blob",
+      // All staff can take a while to write out.
+      timeout: 5 * 60 * 1000,
+    });
+    return response.data;
+  }
+
+  async getIDCard(
+    serviceNo: string,
+    code: string,
+  ): Promise<ApiResponse<StaffIDCardData>> {
     const response = await apiClient.get<ApiResponse<StaffIDCardData>>(
       `/staff/id-card/${encodeURIComponent(serviceNo)}`,
-      { withCredentials: false },
+      { withCredentials: false, params: { code } },
     );
     return response.data;
   }
@@ -304,11 +324,15 @@ export const useStaff = (serviceNo: string, enabled: boolean = true) => {
 /**
  * Hook to fetch staff ID card data (public endpoint)
  */
-export const useStaffIDCard = (serviceNo: string, enabled: boolean = true) => {
+export const useStaffIDCard = (
+  serviceNo: string,
+  code: string,
+  enabled: boolean = true,
+) => {
   return useQuery({
-    queryKey: staffQueryKeys.idCard(serviceNo),
-    queryFn: () => staffService.getIDCard(serviceNo),
-    enabled: enabled && !!serviceNo,
+    queryKey: [...staffQueryKeys.idCard(serviceNo), code],
+    queryFn: () => staffService.getIDCard(serviceNo, code),
+    enabled: enabled && !!serviceNo && !!code,
     staleTime: 1000 * 60 * 10,
     // An unknown service number will not appear on retry
     retry: (failureCount, error) =>

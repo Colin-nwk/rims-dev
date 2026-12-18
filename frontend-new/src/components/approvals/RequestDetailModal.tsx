@@ -72,6 +72,20 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
 
   // Format a date value nicely
   const formatDateValue = (dateString: string): string => {
+    // A plain date ("2010-01-01", or midnight UTC as the API sends dates) is a calendar day:
+    // show the day itself. Parsing it as a moment in time would shift it by the local
+    // offset ("Jan 1, 2010, 1:00 AM" in Nigeria).
+    const dateOnly = /^(\d{4})-(\d{2})-(\d{2})(T00:00:00(\.0+)?(Z|[+-]00:00)?)?$/.exec(
+      dateString,
+    );
+    if (dateOnly) {
+      const [, y, m, d] = dateOnly;
+      return new Date(Number(y), Number(m) - 1, Number(d)).toLocaleDateString(
+        "en-US",
+        { year: "numeric", month: "short", day: "numeric" },
+      );
+    }
+
     const date = new Date(dateString);
     if (isNaN(date.getTime())) return dateString;
 

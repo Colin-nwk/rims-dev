@@ -82,4 +82,17 @@ class ImageOptimizerTest extends TestCase
         $this->assertSame('staff/documents/12345_cert_1.pdf', $path);
         Storage::disk('public')->assertExists($path);
     }
+
+    public function test_upload_file_keeps_document_images_as_jpeg(): void
+    {
+        Storage::fake('public');
+
+        $path = $this->uploadFile($this->noisyJpeg(3000, 2000), 'staff/documents', 'public', '12345_passport_1');
+
+        $this->assertSame('staff/documents/12345_passport_1.jpg', $path);
+        $this->assertSame('image/jpeg', Storage::disk('public')->mimeType($path));
+        [$width] = getimagesizefromstring(Storage::disk('public')->get($path));
+        $this->assertSame(2000, $width);
+        $this->assertSame(strlen(Storage::disk('public')->get($path)), $this->lastStoredSize);
+    }
 }

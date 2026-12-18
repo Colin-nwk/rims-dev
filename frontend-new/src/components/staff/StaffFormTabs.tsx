@@ -28,6 +28,8 @@ export function TabNav({ activeTab, onTabChange }: TabNavProps) {
     <div className="bg-white sticky top-0 z-10">
       <div
         ref={tabContainerRef}
+        role="tablist"
+        aria-label="Staff record sections"
         className="flex overflow-x-auto px-4 pb-2"
         style={{
           scrollbarWidth: "thin",
@@ -41,6 +43,10 @@ export function TabNav({ activeTab, onTabChange }: TabNavProps) {
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={isActive}
+              // The text label is hidden on small screens; this keeps the tab named.
+              aria-label={tab.title}
               data-tab={tab.id}
               onClick={() => onTabChange(tab.id)}
               className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-all whitespace-nowrap ${
@@ -49,7 +55,7 @@ export function TabNav({ activeTab, onTabChange }: TabNavProps) {
                   : "border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300"
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="w-4 h-4" aria-hidden="true" />
               <span className="hidden sm:inline">{tab.title}</span>
             </button>
           );
