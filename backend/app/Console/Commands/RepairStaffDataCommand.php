@@ -229,8 +229,10 @@ class RepairStaffDataCommand extends Command
             if (! $dryRun) {
                 DB::transaction(function () use ($batch, &$filled) {
                     foreach ($batch as $serviceNo => $ippis) {
+                        // PHP turns a numeric array key into an int, and MariaDB then compares the
+                        // text column as a number (and fails on a value like '10646b').
                         $filled += DB::table('staff')
-                            ->where('service_no', $serviceNo)
+                            ->where('service_no', (string) $serviceNo)
                             ->where(fn ($q) => $q->whereNull('ippis')->orWhere('ippis', ''))
                             ->update(['ippis' => $ippis]);
                     }

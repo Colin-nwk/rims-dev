@@ -131,6 +131,11 @@ class LegacyStaffValues
             return null;
         }
 
+        // "NCOs" / "NCO's" are non-commissioned officers, not the Service (NCoS).
+        if (preg_match("/^NCO['\x{2019}`]?s$/u", $value) === 1) {
+            return 'NCO-RANKS';
+        }
+
         $key = strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', $value));
 
         return $key === '' ? null : $key;

@@ -184,4 +184,27 @@ class RepairStaffDataCommandTest extends TestCase
         $this->artisan('rims:repair-staff-data', ['--force' => true])->assertSuccessful();
         $this->assertSame($before, DB::table('staff_details')->get()->toJson());
     }
+
+    public function test_numeric_and_lettered_service_numbers_and_nco_ranks(): void
+    {
+        $this->staff('11222', 'M');
+        $this->staff('10646b', 'F');
+        $this->rawDetails('11222', ['ippis' => 'PR8022944']);
+        $this->rawDetails('10646b', ['ippis' => 'PR8022945']);
+        Staff::factory()->create(['service_no' => 'N1', 'department' => 'NCoS']);
+        Staff::factory()->create(['service_no' => 'N2', 'department' => 'NCOS']);
+        Staff::factory()->create(['service_no' => 'N3', 'department' => "NCO's"]);
+        Staff::factory()->create(['service_no' => 'N4', 'department' => 'NCOs']);
+
+        $this->artisan('rims:repair-staff-data', ['--force' => true])->assertSuccessful();
+
+        $this->assertSame('PR8022944', DB::table('staff')->where('service_no', '11222')->value('ippis'));
+        $this->assertSame('PR8022945', DB::table('staff')->where('service_no', '10646b')->value('ippis'));
+        // NCO ranks may merge with each other, but never into the Service (NCoS).
+        $nco = DB::table('staff')->whereIn('service_no', ['N3', 'N4'])->pluck('department')->unique()->all();
+        $this->assertCount(1, $nco);
+        $this->assertNotSame('NCoS', $nco[0]);
+        // The two Service spellings end up as one (a tie picks the alphabetically first).
+        $this->assertCount(1, DB::table('staff')->whereIn('service_no', ['N1', 'N2'])->pluck('department')->unique()->all());
+    }
 }
