@@ -44,11 +44,8 @@ function RegisterErrorAlert({ error }: { error: RegisterError }) {
           <Link to="/staff-login" className="font-semibold underline">
             Sign in
           </Link>{" "}
-          with your service number and password, or{" "}
-          <Link to="/forgot-password?type=staff" className="font-semibold underline">
-            reset your password
-          </Link>{" "}
-          if you no longer have it.
+          with your service number and password. If you no longer have it, ask a RIMS
+          administrator to reset it.
         </p>
       </FormAlert>
     );

@@ -113,15 +113,9 @@ export default function AdminLogin() {
                 {...getFieldProps("password")}
               />
 
-              {/* Forgot Password Link */}
-              <div className="flex items-center justify-end">
-                <Link
-                  to="/forgot-password?type=user"
-                  className="text-xs font-medium transition-colors sm:text-sm text-ncos-green-900 hover:text-gold-600 active:text-gold-700"
-                >
-                  Forgot password?
-                </Link>
-              </div>
+              <p className="text-xs text-right sm:text-sm text-gray-600">
+                Forgot your password? Ask a RIMS administrator to reset it.
+              </p>
 
               {/* Submit Button */}
               <Button

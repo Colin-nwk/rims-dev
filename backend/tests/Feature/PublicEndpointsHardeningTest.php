@@ -4,85 +4,27 @@ namespace Tests\Feature;
 
 use App\Models\Complaint;
 use App\Models\Staff;
-use App\Models\User;
-use App\Notifications\PasswordResetNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
 /**
- * Pages outside the portals (login, registration, password reset, public complaints, ID card
+ * Pages outside the portals (login, registration, public complaints, ID card
  * QR checks) are reachable without signing in, so they must not leak or accept too much.
  */
 class PublicEndpointsHardeningTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function staffWithResetToken(string $token, \DateTimeInterface $createdAt): Staff
+    public function test_password_reset_by_email_is_not_offered(): void
     {
-        $staff = Staff::factory()->create(['email' => 'reset.me@example.com', 'password' => Hash::make('oldpass')]);
-        DB::table('staff_password_reset_tokens')->insert([
-            'email' => $staff->email,
-            'token' => Hash::make($token),
-            'created_at' => $createdAt,
-        ]);
-
-        return $staff;
-    }
-
-    public function test_expired_staff_reset_token_is_rejected(): void
-    {
-        $staff = $this->staffWithResetToken('expired-token', now()->subMinutes(90));
-
-        $this->postJson('/api/v1/staff/reset-password', [
-            'service_no' => $staff->service_no,
-            'token' => 'expired-token',
-            'password' => 'newpass1',
-            'password_confirmation' => 'newpass1',
-        ])->assertStatus(422)->assertJsonPath('message', 'This password reset token is invalid or has expired.');
-
-        $this->assertTrue(Hash::check('oldpass', $staff->fresh()->password));
-    }
-
-    public function test_fresh_staff_reset_token_still_works(): void
-    {
-        $staff = $this->staffWithResetToken('fresh-token', now()->subMinutes(10));
-
-        $this->postJson('/api/v1/staff/reset-password', [
-            'service_no' => $staff->service_no,
-            'token' => 'fresh-token',
-            'password' => 'newpass1',
-            'password_confirmation' => 'newpass1',
-        ])->assertOk();
-
-        $this->assertTrue(Hash::check('newpass1', $staff->fresh()->password));
-    }
-
-    public function test_reset_link_encodes_special_characters_in_the_email(): void
-    {
-        $user = User::factory()->create(['email' => 'first+admin@example.com']);
-        $mail = (new PasswordResetNotification('tok/en+1', 'https://rims.test/reset-password', 'user'))->toMail($user);
-
-        parse_str((string) parse_url($mail->actionUrl, PHP_URL_QUERY), $query);
-
-        $this->assertSame('first+admin@example.com', $query['email']);
-        $this->assertSame('tok/en+1', $query['token']);
-    }
-
-    public function test_staff_forgot_password_matches_email_case_insensitively(): void
-    {
-        Notification::fake();
-        $staff = Staff::factory()->create(['email' => 'Mixed.Case@Example.com']);
-
-        $this->postJson('/api/v1/staff/forgot-password', [
-            'service_no' => $staff->service_no,
-            'email' => ' mixed.case@example.com ',
-        ])->assertOk();
-
-        Notification::assertSentTo($staff, PasswordResetNotification::class);
+        // Forgotten passwords are reset by an administrator; the system sends no email.
+        foreach (['staff/forgot-password', 'staff/reset-password', 'user/forgot-password', 'user/reset-password'] as $path) {
+            // 405 where a GET-only address such as staff/{staff} shares the path: there is no POST handler.
+            $status = $this->postJson("/api/v1/{$path}", ['email' => 'someone@example.com'])->status();
+            $this->assertContains($status, [404, 405], "POST {$path} returned {$status}");
+        }
     }
 
     public function test_confirm_tells_staff_with_a_password_to_sign_in_instead(): void

@@ -102,14 +102,7 @@ export default function StaffLogin() {
                   <p>{formError}</p>
                   {wrongCredentials && (
                     <p>
-                      Forgotten it?{" "}
-                      <Link
-                        to="/forgot-password?type=staff"
-                        className="font-semibold underline"
-                      >
-                        Reset your password
-                      </Link>
-                      .
+                      Forgotten it? Ask a RIMS administrator to reset it.
                     </p>
                   )}
                 </FormAlert>
@@ -136,15 +129,9 @@ export default function StaffLogin() {
                 {...getFieldProps("password")}
               />
 
-              {/* Forgot Password Link */}
-              <div className="flex items-center justify-end">
-                <Link
-                  to="/forgot-password?type=staff"
-                  className="text-xs font-medium transition-colors sm:text-sm text-ncos-green-900 hover:text-gold-600 active:text-gold-700"
-                >
-                  Forgot password?
-                </Link>
-              </div>
+              <p className="text-xs text-right sm:text-sm text-gray-600">
+                Forgot your password? Ask a RIMS administrator to reset it.
+              </p>
 
               {/* Submit Button */}
               <Button

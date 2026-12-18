@@ -9,10 +9,6 @@ import type {
   SessionResponse,
   ConfirmServiceNumberResponse,
   SetPasswordRequest,
-  ForgotPasswordRequest,
-  StaffForgotPasswordRequest,
-  ResetPasswordRequest,
-  StaffResetPasswordRequest,
 } from "./types";
 
 /**
@@ -127,58 +123,6 @@ class AuthService {
   ): Promise<ApiResponse<{ message: string }>> {
     const response = await apiClient.post<ApiResponse<{ message: string }>>(
       "/staff/set-password",
-      data,
-    );
-    return response.data;
-  }
-
-  /**
-   * Forgot password - sends password reset link to user's email
-   */
-  async forgotPassword(
-    data: ForgotPasswordRequest,
-  ): Promise<ApiResponse<{ message: string }>> {
-    const response = await apiClient.post<ApiResponse<{ message: string }>>(
-      "/user/forgot-password",
-      data,
-    );
-    return response.data;
-  }
-
-  /**
-   * Staff forgot password - sends password reset link to staff member's email
-   */
-  async staffForgotPassword(
-    data: StaffForgotPasswordRequest,
-  ): Promise<ApiResponse<{ message: string }>> {
-    const response = await apiClient.post<ApiResponse<{ message: string }>>(
-      "/staff/forgot-password",
-      data,
-    );
-    return response.data;
-  }
-
-  /**
-   * Reset password - updates user's password with new password
-   */
-  async resetPassword(
-    data: ResetPasswordRequest,
-  ): Promise<ApiResponse<{ message: string }>> {
-    const response = await apiClient.post<ApiResponse<{ message: string }>>(
-      "/user/reset-password",
-      data,
-    );
-    return response.data;
-  }
-
-  /**
-   * Staff reset password - updates staff member's password with new password
-   */
-  async staffResetPassword(
-    data: StaffResetPasswordRequest,
-  ): Promise<ApiResponse<{ message: string }>> {
-    const response = await apiClient.post<ApiResponse<{ message: string }>>(
-      "/staff/reset-password",
       data,
     );
     return response.data;

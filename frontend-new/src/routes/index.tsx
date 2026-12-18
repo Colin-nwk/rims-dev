@@ -10,15 +10,12 @@ import {
   RequirePermission,
 } from "./guards";
 import { ROUTES } from "./constants";
-import { RedirectWithQuery } from "./RedirectWithQuery";
 import { lazyPage } from "./lazyPage";
 
 // Sign-in pages load immediately: they are small and are where every visit starts.
 import AdminLogin from "@/pages/auth/AdminLogin";
 import StaffLogin from "@/pages/auth/StaffLogin";
 import Register from "@/pages/auth/Register";
-import ForgotPassword from "@/pages/auth/ForgotPassword";
-import ResetPassword from "@/pages/auth/ResetPassword";
 import HealthCheck from "@/pages/HealthCheck";
 import NotFound from "@/pages/NotFound";
 
@@ -49,12 +46,6 @@ export const routes = [
   {
     path: "/health",
     element: <HealthCheck />,
-  },
-  // Redirect /staff/reset-password to /reset-password
-  // This must be before /staff/:serviceNo to take precedence
-  {
-    path: "/staff/reset-password",
-    element: <RedirectWithQuery to="/reset-password" />,
   },
   {
     path: ROUTES.STAFF_PROFILE,
@@ -88,14 +79,6 @@ export const routes = [
       {
         path: ROUTES.CONFIRM_SERVICE_NUMBER,
         element: <Register />,
-      },
-      {
-        path: ROUTES.FORGOT_PASSWORD,
-        element: <ForgotPassword />,
-      },
-      {
-        path: ROUTES.RESET_PASSWORD,
-        element: <ResetPassword />,
       },
     ],
   },

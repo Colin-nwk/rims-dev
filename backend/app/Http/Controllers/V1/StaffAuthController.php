@@ -3,18 +3,11 @@
 namespace App\Http\Controllers\V1;
 
 use App\Http\Controllers\Controller;
-use App\Http\Requests\StaffForgotPasswordRequest;
-use App\Http\Requests\StaffResetPasswordRequest;
 use App\Models\Staff;
-use App\Notifications\PasswordResetNotification;
 use App\Traits\ApiResponseTrait;
 use App\Traits\IssuesAccessTokens;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
 
 class StaffAuthController extends Controller
 {
@@ -150,70 +143,6 @@ class StaffAuthController extends Controller
             'roles' => [],
             'permissions' => [],
         ], 'Password set successfully');
-    }
-
-    public function forgotPassword(StaffForgotPasswordRequest $request): JsonResponse
-    {
-        $staff = Staff::where('service_no', $request->service_no)->first();
-
-        if ($staff && blank($staff->email)) {
-            return $this->errorResponse('No email address is set for this staff account.', 422);
-        }
-
-        // Emails are case-insensitive and often typed with stray spaces.
-        if ($staff && strcasecmp(trim((string) $staff->email), trim((string) $request->email)) === 0) {
-            $token = Str::random(64);
-            DB::table('staff_password_reset_tokens')->updateOrInsert(
-                ['email' => $staff->email],
-                [
-                    'token' => Hash::make($token),
-                    'created_at' => now(),
-                ]
-            );
-
-            $resetUrl = config('app.frontend_url').'/staff/reset-password';
-            $staff->notify(new PasswordResetNotification($token, $resetUrl, 'staff'));
-        }
-
-        return $this->successResponse(null, 'If an account with those details exists, a password reset link has been sent.');
-    }
-
-    public function resetPassword(StaffResetPasswordRequest $request): JsonResponse
-    {
-        $staff = Staff::where('service_no', $request->service_no)->first();
-
-        if (! $staff) {
-            return $this->errorResponse('Invalid credentials.', 422);
-        }
-
-        if (blank($staff->email)) {
-            return $this->errorResponse('No email address is set for this staff account.', 422);
-        }
-
-        $resetRecord = DB::table('staff_password_reset_tokens')
-            ->where('email', $staff->email)
-            ->first();
-
-        // Note: now()->diffInMinutes($past) is negative on Carbon 3, so compare the expiry time instead.
-        $tokenValid = $resetRecord
-            && Hash::check($request->token, $resetRecord->token)
-            && Carbon::parse($resetRecord->created_at)
-                ->addMinutes((int) config('auth.passwords.staff.expire', 60))
-                ->isFuture();
-
-        if (! $tokenValid) {
-            return $this->errorResponse('This password reset token is invalid or has expired.', 422);
-        }
-
-        $staff->forceFill([
-            'password' => Hash::make($request->password),
-        ])->save();
-
-        DB::table('staff_password_reset_tokens')
-            ->where('email', $staff->email)
-            ->delete();
-
-        return $this->successResponse(null, 'Password has been reset successfully.');
     }
 
     /**
