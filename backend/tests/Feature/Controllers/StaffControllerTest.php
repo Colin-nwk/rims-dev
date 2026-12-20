@@ -107,6 +107,27 @@ class StaffControllerTest extends TestCase
             ->assertStatus(200);
     }
 
+    public function test_update_rejects_nin_and_bvn_that_are_not_eleven_digits()
+    {
+        $this->actingAs(User::factory()->create());
+        \Illuminate\Support\Facades\Gate::define('staff.edit', fn () => true);
+        $staff = \App\Models\Staff::factory()->create();
+
+        foreach (['nin', 'bvn'] as $field) {
+            foreach (['1234567890', '123456789012', '1234567890a', '123 4567 890'] as $invalid) {
+                $this->putJson("/api/v1/staff/{$staff->service_no}", ['details' => [$field => $invalid]])
+                    ->assertStatus(422)
+                    ->assertJsonValidationErrors("details.{$field}");
+            }
+
+            $this->putJson("/api/v1/staff/{$staff->service_no}", ['details' => [$field => '12345678901']])
+                ->assertStatus(200);
+            // Clearing the value stays possible.
+            $this->putJson("/api/v1/staff/{$staff->service_no}", ['details' => [$field => null]])
+                ->assertStatus(200);
+        }
+    }
+
     public function test_index_filters_by_posting_category()
     {
         $this->actingAs(User::factory()->create());

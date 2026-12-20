@@ -471,7 +471,7 @@ const BasicInfoTab: React.FC<{
   formik: FormikProps<EditStaffFormValues>;
   genericData: ReturnType<typeof useGenericData>["data"];
   isLoadingGeneric: boolean;
-  /** Staff users may only edit present rank, training institute, and directorate here */
+  /** Staff users can edit contact details, department, work distribution, present rank, training institute and directorate; the rest is locked */
   restrictBasicInfoForStaffUser: boolean;
 }> = ({
   formik,
@@ -558,8 +558,7 @@ const BasicInfoTab: React.FC<{
               error={touched.dob ? errors.dob : undefined}
               disabled={basicInfoLocked}
             />
-            <LockableInput
-              locked={basicInfoLocked}
+            <Input
               label="Phone Number"
               name="phone_number"
               value={values.phone_number || ""}
@@ -567,11 +566,9 @@ const BasicInfoTab: React.FC<{
               onBlur={handleBlur}
               error={touched.phone_number ? errors.phone_number : undefined}
               placeholder="08012345678"
-              disabled={basicInfoLocked}
             />
           </div>
-          <LockableInput
-            locked={basicInfoLocked}
+          <Input
             label="Email"
             name="email"
             type="email"
@@ -580,7 +577,6 @@ const BasicInfoTab: React.FC<{
             onBlur={handleBlur}
             error={touched.email ? errors.email : undefined}
             placeholder="email@example.com"
-            disabled={basicInfoLocked}
           />
         </div>
       </div>
@@ -627,8 +623,7 @@ const BasicInfoTab: React.FC<{
             />
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <LockableInput
-              locked={basicInfoLocked}
+            <Input
               label="Department"
               name="department"
               value={values.department || ""}
@@ -637,7 +632,6 @@ const BasicInfoTab: React.FC<{
               error={touched.department ? errors.department : undefined}
               placeholder="e.g., Administration"
               required
-              disabled={basicInfoLocked}
             />
             <LockableInput
               locked={basicInfoLocked}
@@ -740,22 +734,18 @@ const PostingOriginTab: React.FC<{
   formik: FormikProps<EditStaffFormValues>;
   genericData: ReturnType<typeof useGenericData>["data"];
   isLoadingGeneric: boolean;
-  /** Staff users may only edit Current Posting; Origin stays read-only */
+  /** Staff users may edit Current Posting, Work Distribution and Directorate; Origin stays read-only */
   restrictOriginFieldsForStaffUser: boolean;
-  /** Staff users may not change Work Distribution (Directorate stays editable) */
-  restrictBasicInfoForStaffUser: boolean;
 }> = ({
   formik,
   genericData,
   isLoadingGeneric,
   restrictOriginFieldsForStaffUser,
-  restrictBasicInfoForStaffUser,
 }) => {
   const { values, errors, touched, handleChange, handleBlur, setFieldValue } =
     formik;
 
   const originLocked = restrictOriginFieldsForStaffUser;
-  const basicInfoLocked = restrictBasicInfoForStaffUser;
 
   const filteredLGAs = React.useMemo(() => {
     const lgas = genericData?.lgas;
@@ -825,7 +815,6 @@ const PostingOriginTab: React.FC<{
       />
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Select
-          locked={basicInfoLocked}
           label="Work Distribution"
           name="work_distribution_id"
           value={values.work_distribution_id ?? ""}
@@ -837,7 +826,7 @@ const PostingOriginTab: React.FC<{
             );
           }}
           onBlur={handleBlur}
-          disabled={basicInfoLocked || isLoadingGeneric}
+          disabled={isLoadingGeneric}
         >
           <option value="">Not specified</option>
           {genericData?.work_distributions?.map((item) => (
@@ -872,6 +861,21 @@ const PostingOriginTab: React.FC<{
   );
 };
 
+// NIN and BVN are exactly 11 digits. A value that is unchanged from the saved record is left
+// alone, so an old record with a bad value can still be saved; the backend only checks fields
+// that are sent.
+const IDENTITY_NUMBER_LENGTH = 11;
+const identityNumberError = (
+  label: string,
+  value?: string,
+  saved?: string,
+): string | undefined =>
+  value &&
+  value !== saved &&
+  !new RegExp(`^\\d{${IDENTITY_NUMBER_LENGTH}}$`).test(value)
+    ? `${label} must be exactly ${IDENTITY_NUMBER_LENGTH} digits (numbers only)`
+    : undefined;
+
 // Tab 3: Identity & Docs
 const IdentityDocsTab: React.FC<{
   formik: FormikProps<EditStaffFormValues>;
@@ -894,20 +898,46 @@ const IdentityDocsTab: React.FC<{
         <Input
           label="NIN"
           name="details.nin"
+          inputMode="numeric"
+          maxLength={IDENTITY_NUMBER_LENGTH}
           value={values.details?.nin || ""}
-          onChange={handleChange}
+          onChange={(e) =>
+            setFieldValue(
+              "details.nin",
+              e.target.value.replace(/\D/g, "").slice(0, IDENTITY_NUMBER_LENGTH),
+            )
+          }
           onBlur={handleBlur}
-          error={touched.details?.nin ? errors.details?.nin : undefined}
-          placeholder="National Identification Number"
+          error={
+            identityNumberError(
+              "NIN",
+              values.details?.nin,
+              formik.initialValues.details?.nin,
+            ) || (touched.details?.nin ? errors.details?.nin : undefined)
+          }
+          placeholder="11-digit NIN"
         />
         <Input
           label="BVN"
           name="details.bvn"
+          inputMode="numeric"
+          maxLength={IDENTITY_NUMBER_LENGTH}
           value={values.details?.bvn || ""}
-          onChange={handleChange}
+          onChange={(e) =>
+            setFieldValue(
+              "details.bvn",
+              e.target.value.replace(/\D/g, "").slice(0, IDENTITY_NUMBER_LENGTH),
+            )
+          }
           onBlur={handleBlur}
-          error={touched.details?.bvn ? errors.details?.bvn : undefined}
-          placeholder="Bank Verification Number"
+          error={
+            identityNumberError(
+              "BVN",
+              values.details?.bvn,
+              formik.initialValues.details?.bvn,
+            ) || (touched.details?.bvn ? errors.details?.bvn : undefined)
+          }
+          placeholder="11-digit BVN"
         />
         <LockableInput
           locked={identityDocsLocked}
@@ -1941,6 +1971,15 @@ const EditStaffFormPage: React.FC = () => {
       return;
     }
 
+    const identityError =
+      identityNumberError("NIN", values.details?.nin, initialValues.details?.nin) ||
+      identityNumberError("BVN", values.details?.bvn, initialValues.details?.bvn);
+    if (identityError) {
+      setActiveTab("identity");
+      toast.error(identityError);
+      return;
+    }
+
     setIsSaving(true);
     try {
       // Extract only changed fields
@@ -2127,9 +2166,6 @@ const EditStaffFormPage: React.FC = () => {
                     genericData={genericData}
                     isLoadingGeneric={isLoadingGeneric}
                     restrictOriginFieldsForStaffUser={
-                      restrictBasicInfoForStaffUser
-                    }
-                    restrictBasicInfoForStaffUser={
                       restrictBasicInfoForStaffUser
                     }
                   />

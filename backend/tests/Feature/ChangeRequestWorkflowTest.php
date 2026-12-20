@@ -294,4 +294,42 @@ class ChangeRequestWorkflowTest extends TestCase
         // Verify Change Request created (Standard flow)
         $response->assertJsonPath('data.standard.type', 'UPDATE');
     }
+
+    public function test_staff_can_submit_changes_to_their_contact_details_department_and_work_distribution()
+    {
+        $workDistribution = \App\Models\WorkDistribution::query()->create(['name' => 'Operations']);
+        $staff = \App\Models\Staff::create([
+            'service_no' => 'SVC_SELF_02',
+            'surname' => 'Self',
+            'first_name' => 'Service',
+            'email' => 'old@example.com',
+            'phone_number' => '08000000000',
+            'department' => 'Welfare',
+            'status' => 1,
+        ]);
+
+        $this->actingAs($staff);
+
+        $response = $this->putJson("/api/v1/staff/{$staff->service_no}", [
+            'phone_number' => '08011112222',
+            'email' => 'new@example.com',
+            'department' => 'Works & Logistics',
+            'work_distribution_id' => $workDistribution->id,
+        ]);
+
+        $response->assertOk();
+        // Phone and email wait for approval as sensitive changes; the rest as a normal update.
+        $response->assertJsonPath('data.sensitive.type', 'SENSITIVE');
+        $response->assertJsonPath('data.standard.type', 'UPDATE');
+
+        $sensitive = \App\Models\ChangeRequest::query()->where('type', 'SENSITIVE')->firstOrFail();
+        $standard = \App\Models\ChangeRequest::query()->where('type', 'UPDATE')->firstOrFail();
+        $this->assertSame('08011112222', $sensitive->data['phone_number'] ?? null);
+        $this->assertSame('new@example.com', $sensitive->data['email'] ?? null);
+        $this->assertSame('Works & Logistics', $standard->data['department'] ?? null);
+        $this->assertSame($workDistribution->id, $standard->data['work_distribution_id'] ?? null);
+
+        // Nothing changes on the record until an administrator approves.
+        $this->assertSame('old@example.com', $staff->fresh()->email);
+    }
 }

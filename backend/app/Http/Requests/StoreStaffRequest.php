@@ -55,8 +55,8 @@ class StoreStaffRequest extends FormRequest
 
             // Details
             'details' => 'nullable|array',
-            'details.nin' => 'nullable|string',
-            'details.bvn' => 'nullable|string',
+            'details.nin' => 'nullable|digits:11',
+            'details.bvn' => 'nullable|digits:11',
             'details.place_of_birth' => 'nullable|string',
             'details.contact_address' => 'nullable|string',
             'details.permanent_home_address' => 'nullable|string',
@@ -112,6 +112,8 @@ class StoreStaffRequest extends FormRequest
     {
         return [
             'details.account_number.digits' => 'Account number must be exactly 10 digits (NUBAN).',
+            'details.nin.digits' => 'NIN must be exactly 11 digits (numbers only).',
+            'details.bvn.digits' => 'BVN must be exactly 11 digits (numbers only).',
         ];
     }
 }
