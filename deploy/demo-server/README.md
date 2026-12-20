@@ -314,6 +314,14 @@ httpd -t && systemctl reload httpd && echo RELOADED
 If `httpd -t` reports an error, Apache is not reloaded and the other sites keep running.
 The warning `Could not reliably determine the server's fully qualified domain name` is harmless.
 
+Check that the app's files are sent compressed (both lines must say `gzip`):
+
+```bash
+a=$(curl -s https://rims.corrections.gov.ng/ | grep -o '/assets/index-[^"]*\.js' | head -1)
+curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' "https://rims.corrections.gov.ng$a" | grep -i content-encoding
+curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' -H 'Accept: application/json' https://rims.corrections.gov.ng/api/v1/generic-data | grep -i content-encoding
+```
+
 ## 11. Check
 
 ```bash

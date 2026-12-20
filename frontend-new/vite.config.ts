@@ -27,6 +27,8 @@ export default defineConfig({
       output: {
         manualChunks: {
           vendor: ['react', 'react-dom', 'react-router-dom'],
+          // One file for all icons instead of dozens of tiny ones: fewer requests per page.
+          icons: ['lucide-react'],
         },
       },
     },

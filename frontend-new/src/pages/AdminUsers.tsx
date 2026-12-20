@@ -23,7 +23,7 @@ import {
   useAssignUserRole,
   useRemoveUserRole,
 } from "@/lib/api/users";
-import { fetchAllDataAndExport, type ColumnMapping } from "@/lib/helpers/excel-export";
+import type { ColumnMapping } from "@/lib/helpers/excel-export";
 
 type SortField = NonNullable<IUserFilters["sort"]>;
 type Modal = "form" | "view" | "delete" | "roles" | null;
@@ -133,6 +133,8 @@ const AdminUsers = () => {
   const handleExport = async () => {
     setIsExporting(true);
     try {
+      // The Excel library is large: download it only when someone exports.
+      const { fetchAllDataAndExport } = await import("@/lib/helpers/excel-export");
       const result = await fetchAllDataAndExport(
         "/user/users",
         "Admin_Users",

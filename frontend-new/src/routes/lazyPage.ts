@@ -1,4 +1,4 @@
-import { lazy, type ComponentType } from "react";
+import { lazy, type ComponentType, type LazyExoticComponent } from "react";
 
 const RELOADED_KEY = "lazy_page_reloaded";
 
@@ -29,12 +29,27 @@ const storage = {
   },
 };
 
+export type LazyPage<T extends ComponentType<object>> = LazyExoticComponent<T> & {
+  /** Start downloading the page's code without showing it (see routes/preload.ts). */
+  preload: () => Promise<unknown>;
+};
+
 export function lazyPage<T extends ComponentType<object>>(
   factory: () => Promise<{ default: T }>,
-) {
-  return lazy(async () => {
+): LazyPage<T> {
+  // One download per page: a preload and the real visit share the same request.
+  let pending: Promise<{ default: T }> | undefined;
+  const load = () => {
+    pending ??= factory().catch((error: unknown) => {
+      pending = undefined; // let the visit retry (and reload after a deploy) itself
+      throw error;
+    });
+    return pending;
+  };
+
+  const page = lazy(async () => {
     try {
-      const module = await factory();
+      const module = await load();
       storage.set(null);
       return module;
     } catch (error) {
@@ -46,5 +61,8 @@ export function lazyPage<T extends ComponentType<object>>(
       }
       throw error;
     }
-  });
+  }) as LazyPage<T>;
+
+  page.preload = () => load().catch(() => undefined);
+  return page;
 }

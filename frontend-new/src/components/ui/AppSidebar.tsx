@@ -12,6 +12,8 @@ import React, {
   useState,
 } from "react";
 import { useSidebar } from "@/hooks/useSidebar";
+import { startNavigation, usePendingNavigation } from "@/routes/navigationProgress";
+import { preloadRoute } from "@/routes/preload";
 
 // Helper to get user identifier (service_no for staff, email for admin)
 const getUserIdentifier = (user: User): string => {
@@ -51,10 +53,13 @@ const AppSidebar: React.FC<{
   const {
     isExpanded,
     isMobileOpen,
-    toggleMobileSidebar,
+    closeMobileSidebar,
   } = useSidebar();
   const location = useLocation();
-  const pathname = location.pathname;
+  // While the next page loads, the router still reports the current one: highlight the
+  // page the user picked straight away.
+  const pendingPath = usePendingNavigation();
+  const pathname = pendingPath ?? location.pathname;
   const { user, logout } = useAuth();
   const [tooltip, setTooltip] = useState<{ label: string; left: number; top: number } | null>(null);
 
@@ -64,13 +69,36 @@ const AppSidebar: React.FC<{
     setTooltip({ label, left: bounds.right + 12, top: bounds.top + bounds.height / 2 });
   };
 
-  // Close mobile sidebar when navigating to a different page
+  // Close mobile sidebar when navigating to a different page (also covers links outside the menu)
   useEffect(() => {
-    if (isMobileOpen) {
-      toggleMobileSidebar();
+    closeMobileSidebar();
+  }, [location.pathname, closeMobileSidebar]);
+
+  // A tap closes the mobile menu and shows the loading bar at once, instead of after the
+  // next page has downloaded.
+  const handleNavigate = (event: React.MouseEvent, path: string) => {
+    // A new-tab click (Ctrl/Cmd/Shift/Alt or middle button) or a cancelled click stays here.
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname]);
+    if (path !== location.pathname) startNavigation(path);
+    closeMobileSidebar();
+  };
+
+  // Start downloading a page as soon as a pointer or finger lands on its link.
+  const preloadProps = (path: string) => ({
+    onPointerEnter: () => preloadRoute(path),
+    onTouchStart: () => preloadRoute(path),
+    onFocus: () => preloadRoute(path),
+    onClick: (event: React.MouseEvent) => handleNavigate(event, path),
+  });
 
   const renderMenuItems = (
     navItems: NavItem[],
@@ -157,6 +185,7 @@ const AppSidebar: React.FC<{
               nav.path && (
                 <Link
                   to={nav.path}
+                  {...preloadProps(nav.path)}
                   aria-label={!isExpanded && !isMobileOpen ? nav.name : undefined}
                   className={`menu-item group ${
                     isActive(nav.path)
@@ -202,6 +231,7 @@ const AppSidebar: React.FC<{
                       <li key={subItem.name}>
                         <Link
                           to={subItem.path}
+                          {...preloadProps(subItem.path)}
                           className={`menu-dropdown-item ${
                             isActive(subItem.path)
                               ? "menu-dropdown-item-active"

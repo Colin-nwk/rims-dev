@@ -8,4 +8,5 @@ export interface SidebarContextType {
   toggleSidebar: () => void;
   toggleCollapse: () => void;
   toggleMobileSidebar: () => void;
+  closeMobileSidebar: () => void;
 }

@@ -11,6 +11,7 @@ import {
 } from "./guards";
 import { ROUTES } from "./constants";
 import { lazyPage } from "./lazyPage";
+import { registerPreloads } from "./preload";
 
 // Sign-in pages load immediately: they are small and are where every visit starts.
 import AdminLogin from "@/pages/auth/AdminLogin";
@@ -40,6 +41,25 @@ const StaffReports = lazyPage(() => import("@/pages/StaffReports"));
 const RolesPermissions = lazyPage(() => import("@/pages/RolesPermissions"));
 const Profile = lazyPage(() => import("@/pages/Profile"));
 const StaffPostings = lazyPage(() => import("@/pages/StaffPostings"));
+
+// Pages the menu can preload (on hover/tap, and in the background after sign-in).
+registerPreloads({
+  [ROUTES.DASHBOARD]: DashboardRouter.preload,
+  [ROUTES.QUALIFICATIONS]: QualificationsRouter.preload,
+  [ROUTES.PERSONNEL_DOCUMENTS]: PersonnelDocumentsRouter.preload,
+  [ROUTES.HELP_DESK]: Complaints.preload,
+  [ROUTES.PROFILE]: Profile.preload,
+  [ROUTES.PROFILE_EDIT]: EditStaffFormPage.preload,
+  [ROUTES.CHANGE_REQUESTS]: ChangeRequests.preload,
+  [ROUTES.STAFF_DIRECTORY]: StaffDirectory.preload,
+  [ROUTES.STAFF_POSTINGS]: StaffPostings.preload,
+  [ROUTES.STAFF_ADD]: CreateStaffFormPage.preload,
+  [ROUTES.ADMIN_USERS_DIRECTORY]: AdminUsers.preload,
+  [ROUTES.APPROVALS]: Approvals.preload,
+  [ROUTES.STATISTICS]: Statistics.preload,
+  [ROUTES.STAFF_REPORTS]: StaffReports.preload,
+  [ROUTES.ROLES_PERMISSIONS]: RolesPermissions.preload,
+});
 
 export const routes = [
   // Public routes - (no auth or redirection required)

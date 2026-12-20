@@ -43,6 +43,7 @@ export function SidebarProvider({ children }: SidebarProviderProps) {
     () => setIsMobileOpen((prev) => !prev),
     [],
   );
+  const closeMobileSidebar = useCallback(() => setIsMobileOpen(false), []);
 
   return (
     <SidebarContext.Provider
@@ -56,6 +57,7 @@ export function SidebarProvider({ children }: SidebarProviderProps) {
         toggleSidebar,
         toggleCollapse,
         toggleMobileSidebar,
+        closeMobileSidebar,
       }}
     >
       {children}
